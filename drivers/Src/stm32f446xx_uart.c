@@ -15,9 +15,19 @@
 #include <stdint.h>
 #include "stm32f446xx.h"
 
+static DRV_Status_t wait_uart_status(UART_RegDef_t *pUARTx, uint32_t flag, uint32_t start, uint32_t Timeout);
 static void UART_HandleTXEInterrupt(UART_Handle_t *pUARTHandle);
 static void UART_HandleTCInterrupt(UART_Handle_t *pUARTHandle);
 static void UART_HandleRXNEInterrupt(UART_Handle_t *pUARTHandle);
+
+static DRV_Status_t wait_uart_status(UART_RegDef_t *pUARTx, uint32_t flag, uint32_t start, uint32_t Timeout) {
+    while (!(pUARTx->SR & flag)) {
+        if (SYSTICK_IsTimeout(start, Timeout)) {
+            return DRV_TIMEOUT;
+        }
+    }
+    return DRV_OK;
+}
 
 /******************************************************************************************
  * @fn                 - UART_PeriClockControl
@@ -37,10 +47,35 @@ void UART_PeriClockControl(UART_RegDef_t *pUARTx, DRV_State_t State) {
 	 *    UART4, UART5, USART6 and call the matching *_PCLK_EN() macro.
 	 * 2. Otherwise call the matching *_PCLK_DI() macro.
 	 * 3. An unknown pointer must do nothing (no default branch that touches RCC). */
-
-	/* TODO: implement */
-	(void)pUARTx;
-	(void)State;
+	if (State == DRV_ENABLE) {
+		if (pUARTx == USART1) {
+			USART1_PCLK_EN();
+		} else if (pUARTx == USART2) {
+			USART2_PCLK_EN();
+		} else if (pUARTx == USART3) {
+			USART3_PCLK_EN();
+		} else if (pUARTx == UART4) {
+			UART4_PCLK_EN();
+		} else if (pUARTx == UART5) {
+			UART5_PCLK_EN();
+		} else if (pUARTx == USART6) {
+			USART6_PCLK_EN();
+		}
+	}else {
+		if (pUARTx == USART1) {
+			USART1_PCLK_DI();
+		} else if (pUARTx == USART2) {
+			USART2_PCLK_DI();
+		} else if (pUARTx == USART3) {
+			USART3_PCLK_DI();
+		} else if (pUARTx == UART4) {
+			UART4_PCLK_DI();
+		} else if (pUARTx == UART5) {
+			UART5_PCLK_DI();
+		} else if (pUARTx == USART6) {
+			USART6_PCLK_DI();
+		}
+	}
 }
 
 /******************************************************************************************
@@ -88,9 +123,50 @@ void UART_Init(UART_Handle_t *pUARTHandle) {
 
 	/* ---------------- BRR ---------------- */
 	/* 10. Call UART_SetBaudRate(pUARTHandle->Instance, Baud). */
+	uint32_t tempreg = 0;
+	if (pUARTHandle->Config.Mode == UART_MODE_ONLY_RX) {
+		tempreg |= 1U << USART_CR1_RE;
+	}else if (pUARTHandle->Config.Mode == UART_MODE_ONLY_TX) {
+		tempreg |= 1U << USART_CR1_TE;
+	}else if (pUARTHandle->Config.Mode == UART_MODE_TXRX) {
+		tempreg |= 1U << USART_CR1_RE;
+		tempreg |= 1U << USART_CR1_TE;
+	}
 
-	/* TODO: implement */
-	(void)pUARTHandle;
+	tempreg |= ((uint32_t)pUARTHandle->Config.WordLength << USART_CR1_M);
+
+	if (pUARTHandle->Config.ParityControl == UART_PARITY_EN_EVEN) {
+		tempreg |= (1U << USART_CR1_PCE);
+	} else if (pUARTHandle->Config.ParityControl == UART_PARITY_EN_ODD) {
+		tempreg |= (1U << USART_CR1_PCE);
+		tempreg |= (1U << USART_CR1_PS);
+	}
+
+	if (pUARTHandle->Config.OverSampling == UART_OVERSAMPLING_8) {
+		tempreg |= (1U << USART_CR1_OVER8);
+	}
+
+	pUARTHandle->Instance->CR1 = tempreg;
+
+	tempreg = 0;
+	tempreg |= (pUARTHandle->Config.NoOfStopBits << USART_CR2_STOP);
+	pUARTHandle->Instance->CR2 = tempreg;
+
+	tempreg = 0;
+	if (pUARTHandle->Instance != UART4 && pUARTHandle->Instance != UART5) {
+		if (pUARTHandle->Config.HWFlowControl == UART_HW_FLOW_CTRL_CTS) {
+			tempreg |= (1U << USART_CR3_CTSE);
+		} else if (pUARTHandle->Config.HWFlowControl == UART_HW_FLOW_CTRL_RTS) {
+			tempreg |= (1U << USART_CR3_RTSE);
+		} else if (pUARTHandle->Config.HWFlowControl == UART_HW_FLOW_CTRL_CTS_RTS) {
+			tempreg |= (1U << USART_CR3_CTSE);
+			tempreg |= (1U << USART_CR3_RTSE);
+		}
+	}
+	pUARTHandle->Instance->CR3 = tempreg;
+
+	UART_SetBaudRate(pUARTHandle->Instance, pUARTHandle->Config.Baud);
+
 }
 
 /******************************************************************************************
@@ -129,10 +205,13 @@ void UART_DeInit(UART_RegDef_t *pUARTx) {
 void UART_PeripheralControl(UART_RegDef_t *pUARTx, DRV_State_t State) {
 	/* 1. DRV_ENABLE  -> CR1 |=  (1 << USART_CR1_UE)
 	 * 2. DRV_DISABLE -> CR1 &= ~(1 << USART_CR1_UE) */
+	if (State == DRV_ENABLE) {
+		pUARTx->CR1 |= (1U << USART_CR1_UE);
+	}
 
-	/* TODO: implement */
-	(void)pUARTx;
-	(void)State;
+	if (State == DRV_DISABLE) {
+		pUARTx->CR1 &= ~(1U << USART_CR1_UE);
+	}
 }
 
 /******************************************************************************************
@@ -170,9 +249,39 @@ void UART_SetBaudRate(UART_RegDef_t *pUARTx, uint32_t BaudRate) {
 	 *      9600   -> USARTDIV 104.1875 -> BRR 0x0683
 	 *      115200 -> USARTDIV   8.6875 -> BRR 0x008B */
 
-	/* TODO: implement */
-	(void)pUARTx;
-	(void)BaudRate;
+	uint32_t pclk;
+	if (pUARTx == USART1 || pUARTx == USART6) {
+		pclk = RCC_GetPCLK2Value();
+	}else {
+		pclk = RCC_GetPCLK1Value();
+	}
+
+	uint32_t usartdiv;
+	uint32_t over8 = ((pUARTx->CR1) >> USART_CR1_OVER8) & 1;
+	if (over8 == 1) {
+		usartdiv = (25 * pclk) / (2 * BaudRate);
+	}else {
+		usartdiv = (25 * pclk) / (4 * BaudRate);
+	}
+
+	uint32_t fraction;
+	uint32_t mantissa = usartdiv / 100;
+	uint32_t fraction_x100 = usartdiv - (mantissa * 100);
+	if (over8 == 1) {
+		fraction = ((fraction_x100 * 8)  + 50) / 100;
+		if (fraction == 8) {
+			mantissa += 1;
+			fraction = 0;
+		}
+	}else {
+		fraction = ((fraction_x100 * 16) + 50) / 100;
+		if (fraction == 16) {
+			mantissa += 1;
+			fraction = 0;
+		}
+	}
+
+	pUARTx->BRR = (mantissa << USART_BRR_DIV_MANTISSA) | fraction;
 }
 
 /******************************************************************************************
@@ -193,10 +302,11 @@ uint8_t UART_GetFlagStatus(UART_RegDef_t *pUARTx, uint32_t FlagName) {
 	/* 1. If (SR & FlagName) is non-zero return UART_FLAG_SET.
 	 * 2. Otherwise return UART_FLAG_RESET. */
 
-	/* TODO: implement */
-	(void)pUARTx;
-	(void)FlagName;
-	return UART_FLAG_RESET;
+	if (pUARTx->SR & FlagName) {
+		return UART_FLAG_SET;
+	}else {
+		return UART_FLAG_RESET;
+	}
 }
 
 /******************************************************************************************
@@ -260,12 +370,44 @@ DRV_Status_t UART_SendData(UART_Handle_t *pUARTHandle, uint8_t *pTxBuffer, uint3
 	 *    direction.
 	 * 5. return DRV_OK */
 
-	/* TODO: implement */
-	(void)pUARTHandle;
-	(void)pTxBuffer;
-	(void)Len;
-	(void)Timeout;
-	return DRV_ERROR;
+	uint32_t start;
+	DRV_Status_t status;
+	if (pTxBuffer == NULL || Len == 0) {
+		return DRV_ERROR;
+	}
+
+	start = SYSTICK_GetTick();
+
+	while (Len > 0U) {
+		status = wait_uart_status(pUARTHandle->Instance, UART_FLAG_TXE, start, Timeout);
+		if (status == DRV_TIMEOUT) {
+			return DRV_TIMEOUT;
+		}
+
+		if (pUARTHandle->Config.WordLength == UART_WORDLEN_9BITS) {
+			if (pUARTHandle->Config.ParityControl == UART_PARITY_DISABLE) {
+				// 9 data bits, no parity: load 16-bit value, advance by 2 bytes
+				pUARTHandle->Instance->DR = (*(uint16_t *)pTxBuffer) & 0x01FF;
+				pTxBuffer += 2;
+			} else {
+				// Parity on: Bit 8 is hardware parity. 8 data bits, advance by 1 byte
+				pUARTHandle->Instance->DR = (*pTxBuffer) & 0xFF;
+				pTxBuffer++;
+			}
+		}else if (pUARTHandle->Config.WordLength == UART_WORDLEN_8BITS) {
+			pUARTHandle->Instance->DR = *pTxBuffer & 0xFF;
+			pTxBuffer++;
+		}
+
+		Len--;
+	}
+
+	status = wait_uart_status(pUARTHandle->Instance, UART_FLAG_TC, start, Timeout);
+	if (status == DRV_TIMEOUT) {
+		return DRV_TIMEOUT;
+	}
+
+	return DRV_OK;
 }
 
 /******************************************************************************************
