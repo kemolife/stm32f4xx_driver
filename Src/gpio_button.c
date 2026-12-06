@@ -13,7 +13,7 @@
 #define DEBOUNCE_MS          200U   // ignore contact bounce after a press
 
 int main(void) {
-	GPIO_Handle_t gpioLed, gpioButton;
+	GPIO_Handle_t gpioLed = {0}, gpioButton = {0};
 
 	gpioLed.Instance = GPIOA;
 	gpioLed.Config.PinNumber = 6;

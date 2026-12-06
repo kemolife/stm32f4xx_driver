@@ -1,0 +1,9 @@
+-std=gnu11
+-Idrivers/Inc
+-IInc
+-Itests/target
+-DDEBUG
+-DSTM32
+-DSTM32F4
+-DSTM32F446RETx
+-DNUCLEO_F446RE
