@@ -103,5 +103,6 @@ void test_suite_gpio(void);
 void test_suite_spi(void);
 void test_suite_i2c(void);
 void test_suite_uart(void);
+void test_suite_tim(void);
 
 #endif /* TEST_HARNESS_H_ */

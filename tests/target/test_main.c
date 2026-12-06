@@ -43,6 +43,9 @@ int main(void) {
 	test_suite_uart();
 	test_nvic_disable_all_used();
 
+	test_suite_tim();
+	test_nvic_disable_all_used();
+
 	test_print_summary();
 	g_test_summary.current_test = "done";
 	g_test_summary.done = 1;

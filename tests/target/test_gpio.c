@@ -186,6 +186,53 @@ static void test_output_write_toggle(void) {
 	pin_reset_raw(REG_PIN);
 }
 
+static void test_init_bad_args(void) {
+	GPIO_Handle_t h;
+
+	GPIO_PeriClockControl(GPIOC, DRV_ENABLE);
+	pin_reset_raw(REG_PIN);
+	uint32_t moder = GPIOC->MODER;
+
+	CHECK(GPIO_Init(NULL) == DRV_ERROR, "NULL handle not rejected");
+
+	pin_config(&h, GPIOC, 16, GPIO_MODE_OUT, GPIO_OP_TYPE_PP, GPIO_SPEED_LOW, GPIO_NOT_PUPD, 0);
+	CHECK(GPIO_Init(&h) == DRV_ERROR, "PinNumber 16 not rejected");
+
+	pin_config(&h, GPIOC, REG_PIN, GPIO_MODE_IT_RFT + 1U, GPIO_OP_TYPE_PP, GPIO_SPEED_LOW, GPIO_NOT_PUPD, 0);
+	CHECK(GPIO_Init(&h) == DRV_ERROR, "Mode above GPIO_MODE_IT_RFT not rejected");
+
+	pin_config(&h, (GPIO_RegDef_t *)((uintptr_t)GPIOC + 4U), REG_PIN, GPIO_MODE_OUT, GPIO_OP_TYPE_PP, GPIO_SPEED_LOW, GPIO_NOT_PUPD, 0);
+	CHECK(GPIO_Init(&h) == DRV_ERROR, "Instance not on a port boundary not rejected");
+
+	pin_config(&h, (GPIO_RegDef_t *)((uintptr_t)GPIOH + 0x400U), REG_PIN, GPIO_MODE_OUT, GPIO_OP_TYPE_PP, GPIO_SPEED_LOW, GPIO_NOT_PUPD, 0);
+	CHECK(GPIO_Init(&h) == DRV_ERROR, "Instance after GPIOH not rejected");
+
+	CHECK(GPIOC->MODER == moder, "rejected GPIO_Init still changed MODER");
+
+	pin_config(&h, GPIOC, REG_PIN, GPIO_MODE_IN, GPIO_OP_TYPE_PP, GPIO_SPEED_LOW, GPIO_NOT_PUPD, 0);
+	CHECK(GPIO_Init(&h) == DRV_OK, "valid config not accepted");
+}
+
+static void test_init_output_level(void) {
+	GPIO_Handle_t h;
+
+	/* Start from ODR high, so a reset start level must really clear it */
+	GPIOC->BSRR = (1U << REG_PIN);
+	pin_config(&h, GPIOC, REG_PIN, GPIO_MODE_OUT, GPIO_OP_TYPE_PP, GPIO_SPEED_LOW, GPIO_NOT_PUPD, 0);
+	GPIO_Init(&h);
+	CHECK(!(GPIOC->ODR & (1U << REG_PIN)), "OutputLevel RESET (default): ODR bit not low after Init");
+
+	pin_reset_raw(REG_PIN);
+	pin_config(&h, GPIOC, REG_PIN, GPIO_MODE_OUT, GPIO_OP_TYPE_PP, GPIO_SPEED_LOW, GPIO_NOT_PUPD, 0);
+	h.Config.OutputLevel = GPIO_PIN_SET;
+	GPIO_Init(&h);
+	CHECK(GPIOC->ODR & (1U << REG_PIN), "OutputLevel SET: ODR bit not high after Init");
+	CHECK(GPIOC->IDR & (1U << REG_PIN), "OutputLevel SET: pin level not high (IDR)");
+
+	GPIOC->BSRR = (1U << (REG_PIN + 16U));
+	pin_reset_raw(REG_PIN);
+}
+
 static void test_input_pull_up_down(void) {
 	GPIO_Handle_t h;
 
@@ -380,6 +427,8 @@ void test_suite_gpio(void) {
 	test_run(test_init_output_fields,         "gpio_init_output_fields");
 	test_run(test_init_reconfigure_overwrites,"gpio_init_reconfigure_overwrites");
 	test_run(test_init_alternate_function,    "gpio_init_alternate_function");
+	test_run(test_init_bad_args,              "gpio_init_bad_args");
+	test_run(test_init_output_level,          "gpio_init_output_level");
 	test_run(test_output_write_toggle,        "gpio_output_write_toggle");
 	test_run(test_input_pull_up_down,         "gpio_input_pull_up_down");
 	test_run(test_deinit,                     "gpio_deinit");

@@ -5,6 +5,7 @@
  *      Author: vitaliiantoniuk
  */
 
+#include <stddef.h>
 #include "stm32f446xx_gpio.h"
 
 /******************************************************************************************
@@ -67,95 +68,141 @@ void GPIO_PeriClockControl(GPIO_RegDef_t *pGPIOx, DRV_State_t State){
  *
  * @param[in]          - pointer to the GPIO Handle structure containing base address and pin config
  *
- * @return             - none
+ * @return             - DRV_OK, or DRV_ERROR for a bad argument (NULL handle, Instance
+ *                       not GPIOA..GPIOH, PinNumber above 15, Mode above GPIO_MODE_IT_RFT).
+ *                       On DRV_ERROR no register is touched
  *
- * @Note               - interrupt modes (GPIO_MODE_IT_*) also configure the pin as input,
+ * @Note               - MODER is written last. Every other field (AF, type, speed, pull,
+ *                       start level) is ready before the pin starts to drive, so the
+ *                       pad never shows a wrong state for a moment.
+ *                       Each register is changed with one write (read, change, write).
+ *                       Interrupt modes (GPIO_MODE_IT_*) also configure the pin as input,
  *                       route the pin to its EXTI line and unmask the line. The NVIC
- *                       line still has to be enabled with GPIO_IRQInterruptConfig
+ *                       line still has to be enabled with GPIO_IRQInterruptConfig.
+ *                       Not safe to call from interrupt handlers: the port registers are
+ *                       shared by all 16 pins, and an interrupt that changes another pin
+ *                       of the same port between our read and write loses its change
  *
  ******************************************************************************************/
-void GPIO_Init(GPIO_Handle_t *pGPIOHandle){
-	uint32_t temp = 0;
-	uint8_t pin_num = pGPIOHandle->Config.PinNumber;
-
-	// 1. Configure the Mode of the GPIO pin
-	if(pGPIOHandle->Config.Mode <= GPIO_MODE_ANALOG)
-	{
-		// Non-interrupt modes: clear the 2 bits first, then set the mode value
-		temp = (pGPIOHandle->Config.Mode << (2 * pin_num));
-		pGPIOHandle->Instance->MODER &= ~(0x3 << (2 * pin_num));
-		pGPIOHandle->Instance->MODER |= temp;
+DRV_Status_t GPIO_Init(GPIO_Handle_t *pGPIOHandle){
+	if (pGPIOHandle == NULL) {
+		return DRV_ERROR;
 	}
-	else
-	{
-		// Interrupt modes: the pin must be an input (MODER = 00). Without this a
-		// pin that was an output before stays an output, and the EXTI line would
-		// only ever see the level we drive ourselves.
-		pGPIOHandle->Instance->MODER &= ~(0x3 << (2 * pin_num));
 
-		if (pGPIOHandle->Config.Mode == GPIO_MODE_IT_FT) {
-			EXTI->FTSR |= (1U << pin_num);
-			EXTI->RTSR &= ~(1U << pin_num);
-		} else if (pGPIOHandle->Config.Mode == GPIO_MODE_IT_RT) {
-			EXTI->RTSR |= (1U << pin_num);
-			EXTI->FTSR &= ~(1U << pin_num);
-		} else if(pGPIOHandle->Config.Mode == GPIO_MODE_IT_RFT) {
-			EXTI->FTSR |= (1U << pin_num);
-			EXTI->RTSR |= (1U << pin_num);
-		}
+	GPIO_RegDef_t *pGPIOx = pGPIOHandle->Instance;
+	GPIO_PinConfig_t *cfg = &pGPIOHandle->Config;
+	uintptr_t port_offset = (uintptr_t)pGPIOx - (uintptr_t)GPIOA;
 
-		// configure system configuration controller
-		temp = pin_num / 4;
-		uint8_t pos = pin_num % 4;
-		uint8_t portcode = 0;
-		if (pGPIOHandle->Instance == GPIOA) {
-			portcode = 0x0;
-		} else if (pGPIOHandle->Instance == GPIOB) {
-			portcode = 0x1;
-		} else if (pGPIOHandle->Instance == GPIOC) {
-			portcode = 0x2;
-		} else if (pGPIOHandle->Instance == GPIOD) {
-			portcode = 0x3;
-		} else if (pGPIOHandle->Instance == GPIOE) {
-			portcode = 0x4;
-		} else if (pGPIOHandle->Instance == GPIOF) {
-			portcode = 0x5;
-		} else if (pGPIOHandle->Instance == GPIOG) {
-			portcode = 0x6;
-		} else if (pGPIOHandle->Instance == GPIOH) {
-			portcode = 0x7;
+	// GPIOA..GPIOH sit 0x400 apart, so a valid port is a multiple of 0x400 from GPIOA.
+	// (A pointer below GPIOA wraps to a huge offset and fails the range check too.)
+	if ((port_offset > ((uintptr_t)GPIOH - (uintptr_t)GPIOA)) || ((port_offset % 0x400U) != 0U)) {
+		return DRV_ERROR;
+	}
+	// Above 15 the 2-bit fields land on the wrong pin; at 32 and up 1U << pin is UB
+	if (cfg->PinNumber > 15U) {
+		return DRV_ERROR;
+	}
+	// Above IT_RFT would silently become "interrupt with no edges"
+	if (cfg->Mode > GPIO_MODE_IT_RFT) {
+		return DRV_ERROR;
+	}
+
+	uint32_t pin_num = cfg->PinNumber;
+	uint32_t pin_bit = (1U << pin_num);
+	uint32_t shift2 = 2U * pin_num;              // 2-bit fields: MODER, OSPEEDR, PUPDR
+	uint32_t reg;
+
+	// Interrupt modes use MODER = 00 (input). Without this a pin that was an output
+	// before stays an output, and the EXTI line only sees the level we drive ourselves.
+	uint32_t moder_val = (cfg->Mode <= GPIO_MODE_ANALOG) ? (uint32_t)cfg->Mode
+	                                                     : (uint32_t)GPIO_MODE_IN;
+
+	// 1. Alternate function (AFR[0] pins 0..7, AFR[1] pins 8..15)
+	if (cfg->Mode == GPIO_MODE_ALTFN) {
+		uint32_t idx = pin_num / 8U;
+		uint32_t shift4 = 4U * (pin_num % 8U);
+
+		reg = pGPIOx->AFR[idx];
+		reg &= ~(0xFU << shift4);
+		reg |= (((uint32_t)cfg->AltFunMode & 0xFU) << shift4);
+		pGPIOx->AFR[idx] = reg;
+	}
+
+	// 2. Output type (push-pull or open-drain)
+	reg = pGPIOx->OTYPER;
+	reg &= ~pin_bit;
+	reg |= (((uint32_t)cfg->OPType & 0x1U) << pin_num);
+	pGPIOx->OTYPER = reg;
+
+	// 3. Speed
+	reg = pGPIOx->OSPEEDR;
+	reg &= ~(0x3U << shift2);
+	reg |= (((uint32_t)cfg->Speed & 0x3U) << shift2);
+	pGPIOx->OSPEEDR = reg;
+
+	// 4. Pull-up / pull-down
+	reg = pGPIOx->PUPDR;
+	reg &= ~(0x3U << shift2);
+	reg |= (((uint32_t)cfg->PuPdControl & 0x3U) << shift2);
+	pGPIOx->PUPDR = reg;
+
+	// 5. Start level. ODR also latches while the pin is still an input, so the
+	//    pin drives this level from the first cycle it becomes an output.
+	if (cfg->Mode == GPIO_MODE_OUT) {
+		if (cfg->OutputLevel == GPIO_PIN_SET) {
+			pGPIOx->BSRR = pin_bit;              // BS[15:0]: set
+		} else {
+			pGPIOx->BSRR = (pin_bit << 16U);     // BR[31:16]: reset
 		}
+	}
+
+	// 6. Mode, last: from here the pin is live
+	reg = pGPIOx->MODER;
+	reg &= ~(0x3U << shift2);
+	reg |= (moder_val << shift2);
+	pGPIOx->MODER = reg;
+
+	// 7. EXTI, once the pin is a stable input
+	if (cfg->Mode > GPIO_MODE_ANALOG) {
+		uint32_t idx = pin_num / 4U;
+		uint32_t shift4 = 4U * (pin_num % 4U);
+		// EXTICR port code: 0 = A, 1 = B ... 7 = H. Ports are 0x400 apart, so it is
+		// the distance from GPIOA divided by 0x400 (checked at the top).
+		uint32_t portcode = (uint32_t)(port_offset / 0x400U);
+
+		// Mask the line while it is changed, so a half-done setup cannot fire
+		EXTI->IMR &= ~pin_bit;
+
+		reg = EXTI->RTSR;
+		if ((cfg->Mode == GPIO_MODE_IT_RT) || (cfg->Mode == GPIO_MODE_IT_RFT)) {
+			reg |= pin_bit;
+		} else {
+			reg &= ~pin_bit;
+		}
+		EXTI->RTSR = reg;
+
+		reg = EXTI->FTSR;
+		if ((cfg->Mode == GPIO_MODE_IT_FT) || (cfg->Mode == GPIO_MODE_IT_RFT)) {
+			reg |= pin_bit;
+		} else {
+			reg &= ~pin_bit;
+		}
+		EXTI->FTSR = reg;
+
+		// configure system configuration controller (the enable macro waits out
+		// the errata clock-enable delay before EXTICR is read)
 		SYSCFG_PCLK_EN();
-		SYSCFG->EXTICR[temp] &= ~(0xF << (pos * 4));
-		SYSCFG->EXTICR[temp] |= (portcode << (pos * 4));
+		reg = SYSCFG->EXTICR[idx];
+		reg &= ~(0xFU << shift4);
+		reg |= (portcode << shift4);
+		SYSCFG->EXTICR[idx] = reg;
 
-		// set external interrupt/event line mapping
-		EXTI->IMR |= (1U << pin_num);
+		// Drop an edge latched during the setup (old port, mode change), then unmask
+		EXTI->PR = pin_bit;                      // rc_w1
+		EXTI->IMR |= pin_bit;
 	}
 
-	// 2. Configure the Speed
-	temp = (pGPIOHandle->Config.Speed << (2 * pin_num));
-	pGPIOHandle->Instance->OSPEEDR &= ~(0x3 << (2 * pin_num));
-	pGPIOHandle->Instance->OSPEEDR |= temp;
-
-	// 3. Configure the Pull-up/Pull-down settings
-	temp = (pGPIOHandle->Config.PuPdControl << (2 * pin_num));
-	pGPIOHandle->Instance->PUPDR &= ~(0x3 << (2 * pin_num));
-	pGPIOHandle->Instance->PUPDR |= temp;
-
-	// 4. Configure the Output Type (Push-Pull or Open-Drain)
-	temp = (pGPIOHandle->Config.OPType << pin_num);
-	pGPIOHandle->Instance->OTYPER &= ~(0x1 << pin_num);
-	pGPIOHandle->Instance->OTYPER |= temp;
-
-	// 5. Configure the Alternate Functionality
-	if(pGPIOHandle->Config.Mode == GPIO_MODE_ALTFN)
-	{
-		temp = pin_num / 8;
-		uint8_t pos = pin_num % 8;
-		pGPIOHandle->Instance->AFR[temp] &= ~(0xF << (4 * pos));
-		pGPIOHandle->Instance->AFR[temp] |= (pGPIOHandle->Config.AltFunMode << (4 * pos));
-	}
+	return DRV_OK;
 }
 
 /******************************************************************************************

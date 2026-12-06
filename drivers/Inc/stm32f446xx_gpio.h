@@ -19,6 +19,9 @@ typedef struct {
     uint8_t PuPdControl;          /*!< possible value from @GPIO_PIN_PUPD > */
     uint8_t OPType;               /*!< possible value from @GPIO_PIN_OUTPUT_TYPES > */
     uint8_t AltFunMode;           /* Alternate function selection (AF0 to AF15)     */
+    uint8_t OutputLevel;          /*!< GPIO_PIN_RESET or GPIO_PIN_SET. Start level for
+                                       GPIO_MODE_OUT, written before MODER. Zero the
+                                       handle (memset / = {0}) so the default is low */
 } GPIO_PinConfig_t;
 
 typedef struct {
@@ -78,7 +81,7 @@ void GPIO_PeriClockControl(GPIO_RegDef_t *pGPIOx, DRV_State_t State);
 /*
  * Init and De-init
  */
-void GPIO_Init(GPIO_Handle_t *pGPIOHandle);
+DRV_Status_t GPIO_Init(GPIO_Handle_t *pGPIOHandle);
 void GPIO_DeInit(GPIO_RegDef_t *pGPIOx);
 
 /*

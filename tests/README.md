@@ -24,6 +24,7 @@ pins, real interrupts. Nothing is mocked.
 | `test_spi.c`      | SPI2 master: config, NVIC, polling / IT / OVR loopback      |
 | `test_i2c.c`      | I2C1 master <-> I2C3 slave: timing regs, ACK, IT + blocking |
 | `test_uart.c`     | USART1: config, BRR, flags, polling / IT loopback           |
+| `test_tim.c`      | time base, timer clock, PWM channels, PWM level on PA6      |
 
 ### Wiring
 
@@ -37,7 +38,7 @@ reports `SKIP` (not `FAIL`). Add wires to enable the loopback tests.
 | I2C   | PB8 <-> PA8 (SCL), PB9 <-> PC9 (SDA), 4.7k pull-up to 3V3 on each line | D15 - D7, D14 - CN10 pin 1 |
 | UART  | PA9 TX <-> PA10 RX                        | D8 - D2                   |
 
-Must stay free: PC8 (pull-up/down test reads it), PA5 (LD2 result LED),
+Must stay free: PC8 (pull-up/down test reads it), PA6 (TIM test reads the PWM back), PA5 (LD2 result LED),
 PA13/PA14 (SWD), PB3 (SWO).
 
 ### Run from the command line (recommended)

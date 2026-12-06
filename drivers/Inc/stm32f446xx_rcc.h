@@ -73,6 +73,11 @@
 
 #define RCC_PLLCFGR_RESET_VALUE     0x24003010U  /* M=16, N=192, P=2, Q=4, R=2, source HSI */
 
+/*
+ * RCC DCKCFGR bit positions
+ */
+#define RCC_DCKCFGR_TIMPRE                  24  /* Timer clock prescaler selection, 0 after reset */
+
 /**
  * @brief Clock tree configuration for RCC_ClockConfig
  *

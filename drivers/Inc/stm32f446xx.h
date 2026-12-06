@@ -62,6 +62,22 @@
 #define SAI1_BASE             (APB2_BASE + 0x5800U)
 #define SAI2_BASE             (APB2_BASE + 0x5C00U)
 
+#define TIM2_BASE             (APB1_BASE + 0x0000U)
+#define TIM3_BASE             (APB1_BASE + 0x0400U)
+#define TIM4_BASE             (APB1_BASE + 0x0800U)
+#define TIM5_BASE             (APB1_BASE + 0x0C00U)
+#define TIM6_BASE             (APB1_BASE + 0x1000U)
+#define TIM7_BASE             (APB1_BASE + 0x1400U)
+#define TIM12_BASE            (APB1_BASE + 0x1800U)
+#define TIM13_BASE            (APB1_BASE + 0x1C00U)
+#define TIM14_BASE            (APB1_BASE + 0x2000U)
+
+#define TIM1_BASE             (APB2_BASE + 0x0000U)
+#define TIM8_BASE             (APB2_BASE + 0x0400U)
+#define TIM9_BASE             (APB2_BASE + 0x4000U)
+#define TIM10_BASE            (APB2_BASE + 0x4400U)
+#define TIM11_BASE            (APB2_BASE + 0x4800U)
+
 #define EXTI_BASE             (APB2_BASE + 0x3C00U)
 #define SYSCFG_BASE           (APB2_BASE + 0x3800U)
 #define NVIC_BASE_ADDR        0xE000E100U
@@ -226,6 +242,33 @@ typedef struct {
     volatile uint32_t GTPR;    /* USART Guard Time and Prescaler Register,Address offset: 0x18 */
 } UART_RegDef_t;
 
+/**
+ * Timer register structure definition
+ * (advanced TIM1/TIM8, general purpose TIM2..TIM5 and TIM9..TIM14, basic TIM6/TIM7
+ * share this layout; a smaller timer leaves the registers it does not have reserved)
+ */
+typedef struct {
+    volatile uint32_t CR1;     /* TIM control register 1,                 Address offset: 0x00 */
+    volatile uint32_t CR2;     /* TIM control register 2,                 Address offset: 0x04 */
+    volatile uint32_t SMCR;    /* TIM slave mode control register,        Address offset: 0x08 */
+    volatile uint32_t DIER;    /* TIM DMA/interrupt enable register,      Address offset: 0x0C */
+    volatile uint32_t SR;      /* TIM status register,                    Address offset: 0x10 */
+    volatile uint32_t EGR;     /* TIM event generation register,          Address offset: 0x14 */
+    volatile uint32_t CCMR[2]; /* TIM capture/compare mode registers, CCMR[0] = CCMR1 (CH1, CH2),
+                                  CCMR[1] = CCMR2 (CH3, CH4),             Address offset: 0x18-0x1C */
+    volatile uint32_t CCER;    /* TIM capture/compare enable register,    Address offset: 0x20 */
+    volatile uint32_t CNT;     /* TIM counter,                            Address offset: 0x24 */
+    volatile uint32_t PSC;     /* TIM prescaler,                          Address offset: 0x28 */
+    volatile uint32_t ARR;     /* TIM auto-reload register,               Address offset: 0x2C */
+    volatile uint32_t RCR;     /* TIM repetition counter (TIM1/TIM8),     Address offset: 0x30 */
+    volatile uint32_t CCR[4];  /* TIM capture/compare registers, CCR[0] = CCR1 ... CCR[3] = CCR4,
+                                                                          Address offset: 0x34-0x40 */
+    volatile uint32_t BDTR;    /* TIM break and dead-time (TIM1/TIM8),    Address offset: 0x44 */
+    volatile uint32_t DCR;     /* TIM DMA control register,               Address offset: 0x48 */
+    volatile uint32_t DMAR;    /* TIM DMA address for full transfer,      Address offset: 0x4C */
+    volatile uint32_t OR;      /* TIM option register (TIM2/TIM5/TIM11),  Address offset: 0x50 */
+} TIM_RegDef_t;
+
 #define GPIOA ((GPIO_RegDef_t *)GPIOA_BASE)
 #define GPIOB ((GPIO_RegDef_t *)GPIOB_BASE)
 #define GPIOC ((GPIO_RegDef_t *)GPIOC_BASE)
@@ -251,6 +294,21 @@ typedef struct {
 #define UART5  ((UART_RegDef_t *)UART5_BASE)
 #define USART6 ((UART_RegDef_t *)USART6_BASE)
 
+#define TIM1  ((TIM_RegDef_t *)TIM1_BASE)
+#define TIM2  ((TIM_RegDef_t *)TIM2_BASE)
+#define TIM3  ((TIM_RegDef_t *)TIM3_BASE)
+#define TIM4  ((TIM_RegDef_t *)TIM4_BASE)
+#define TIM5  ((TIM_RegDef_t *)TIM5_BASE)
+#define TIM6  ((TIM_RegDef_t *)TIM6_BASE)
+#define TIM7  ((TIM_RegDef_t *)TIM7_BASE)
+#define TIM8  ((TIM_RegDef_t *)TIM8_BASE)
+#define TIM9  ((TIM_RegDef_t *)TIM9_BASE)
+#define TIM10 ((TIM_RegDef_t *)TIM10_BASE)
+#define TIM11 ((TIM_RegDef_t *)TIM11_BASE)
+#define TIM12 ((TIM_RegDef_t *)TIM12_BASE)
+#define TIM13 ((TIM_RegDef_t *)TIM13_BASE)
+#define TIM14 ((TIM_RegDef_t *)TIM14_BASE)
+
 #define RCC ((RCC_RegDef_t *)RCC_BASE)
 #define PWR ((PWR_RegDef_t *)PWR_BASE)
 #define FLASH ((FLASH_RegDef_t *)FLASH_R_BASE)
@@ -259,17 +317,24 @@ typedef struct {
 #define SYSCFG ((SYSCFG_RegDef_t *)SYSCFG_BASE)
 
 /* ========================================================================== */
+/*   Peripheral clock enable helper                                           */
+/* ========================================================================== */
+/* Errata ES0298: peripheral works only 2 bus cycles after its clock enable.
+ * Reading the register back makes the CPU wait for the write. */
+#define RCC_PCLK_ENABLE(ENR, BIT)  do { (ENR) |= (1U << (BIT)); (void)(ENR); } while (0)
+
+/* ========================================================================== */
 /*   GPIO Peripheral Clock Enable Macros                                      */
 /* ========================================================================== */
 
-#define GPIOA_PCLK_EN()    (RCC->AHB1ENR |= (1 << 0))  /* Enable GPIOA Clock */
-#define GPIOB_PCLK_EN()    (RCC->AHB1ENR |= (1 << 1))  /* Enable GPIOB Clock */
-#define GPIOC_PCLK_EN()    (RCC->AHB1ENR |= (1 << 2))  /* Enable GPIOC Clock */
-#define GPIOD_PCLK_EN()    (RCC->AHB1ENR |= (1 << 3))  /* Enable GPIOD Clock */
-#define GPIOE_PCLK_EN()    (RCC->AHB1ENR |= (1 << 4))  /* Enable GPIOE Clock */
-#define GPIOF_PCLK_EN()    (RCC->AHB1ENR |= (1 << 5))  /* Enable GPIOF Clock */
-#define GPIOG_PCLK_EN()    (RCC->AHB1ENR |= (1 << 6))  /* Enable GPIOG Clock */
-#define GPIOH_PCLK_EN()    (RCC->AHB1ENR |= (1 << 7))  /* Enable GPIOH Clock */
+#define GPIOA_PCLK_EN()    RCC_PCLK_ENABLE(RCC->AHB1ENR, 0U)  /* Enable GPIOA Clock */
+#define GPIOB_PCLK_EN()    RCC_PCLK_ENABLE(RCC->AHB1ENR, 1U)  /* Enable GPIOB Clock */
+#define GPIOC_PCLK_EN()    RCC_PCLK_ENABLE(RCC->AHB1ENR, 2U)  /* Enable GPIOC Clock */
+#define GPIOD_PCLK_EN()    RCC_PCLK_ENABLE(RCC->AHB1ENR, 3U)  /* Enable GPIOD Clock */
+#define GPIOE_PCLK_EN()    RCC_PCLK_ENABLE(RCC->AHB1ENR, 4U)  /* Enable GPIOE Clock */
+#define GPIOF_PCLK_EN()    RCC_PCLK_ENABLE(RCC->AHB1ENR, 5U)  /* Enable GPIOF Clock */
+#define GPIOG_PCLK_EN()    RCC_PCLK_ENABLE(RCC->AHB1ENR, 6U)  /* Enable GPIOG Clock */
+#define GPIOH_PCLK_EN()    RCC_PCLK_ENABLE(RCC->AHB1ENR, 7U)  /* Enable GPIOH Clock */
 
 /* ========================================================================== */
 /*   GPIO Peripheral Clock Disable Macros                                     */
@@ -302,10 +367,10 @@ typedef struct {
 /*   SPI Peripheral Clock Macros                                              */
 /* ========================================================================== */
 /* SPI1 & SPI4 are on APB2 bus; SPI2 & SPI3 are on APB1 bus */
-#define SPI1_PCLK_EN()      (RCC->APB2ENR |= (1 << 12))
-#define SPI2_PCLK_EN()      (RCC->APB1ENR |= (1 << 14))
-#define SPI3_PCLK_EN()      (RCC->APB1ENR |= (1 << 15))
-#define SPI4_PCLK_EN()      (RCC->APB2ENR |= (1 << 13))
+#define SPI1_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB2ENR, 12U)
+#define SPI2_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB1ENR, 14U)
+#define SPI3_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB1ENR, 15U)
+#define SPI4_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB2ENR, 13U)
 
 #define SPI1_PCLK_DI()      (RCC->APB2ENR &= ~(1 << 12))
 #define SPI2_PCLK_DI()      (RCC->APB1ENR &= ~(1 << 14))
@@ -326,10 +391,10 @@ typedef struct {
 /*   I2C Peripheral Clock Macros                                              */
 /* ========================================================================== */
 /* I2C1, I2C2, I2C3, and FMPI2C1 are all on the APB1 bus */
-#define I2C1_PCLK_EN()      (RCC->APB1ENR |= (1 << 21))
-#define I2C2_PCLK_EN()      (RCC->APB1ENR |= (1 << 22))
-#define I2C3_PCLK_EN()      (RCC->APB1ENR |= (1 << 23))
-#define FMPI2C1_PCLK_EN()   (RCC->APB1ENR |= (1 << 24))
+#define I2C1_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB1ENR, 21U)
+#define I2C2_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB1ENR, 22U)
+#define I2C3_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB1ENR, 23U)
+#define FMPI2C1_PCLK_EN()   RCC_PCLK_ENABLE(RCC->APB1ENR, 24U)
 
 #define I2C1_PCLK_DI()      (RCC->APB1ENR &= ~(1 << 21))
 #define I2C2_PCLK_DI()      (RCC->APB1ENR &= ~(1 << 22))
@@ -438,12 +503,12 @@ typedef struct {
 /*   USART / UART Peripheral Clock Macros                                     */
 /* ========================================================================== */
 /* USART1 & USART6 are on APB2 bus; USART2, USART3, UART4, UART5 are on APB1 */
-#define USART1_PCLK_EN()    (RCC->APB2ENR |= (1 << 4))
-#define USART2_PCLK_EN()    (RCC->APB1ENR |= (1 << 17))
-#define USART3_PCLK_EN()    (RCC->APB1ENR |= (1 << 18))
-#define UART4_PCLK_EN()     (RCC->APB1ENR |= (1 << 19))
-#define UART5_PCLK_EN()     (RCC->APB1ENR |= (1 << 20))
-#define USART6_PCLK_EN()    (RCC->APB2ENR |= (1 << 5))
+#define USART1_PCLK_EN()    RCC_PCLK_ENABLE(RCC->APB2ENR, 4U)
+#define USART2_PCLK_EN()    RCC_PCLK_ENABLE(RCC->APB1ENR, 17U)
+#define USART3_PCLK_EN()    RCC_PCLK_ENABLE(RCC->APB1ENR, 18U)
+#define UART4_PCLK_EN()     RCC_PCLK_ENABLE(RCC->APB1ENR, 19U)
+#define UART5_PCLK_EN()     RCC_PCLK_ENABLE(RCC->APB1ENR, 20U)
+#define USART6_PCLK_EN()    RCC_PCLK_ENABLE(RCC->APB2ENR, 5U)
 
 #define USART1_PCLK_DI()    (RCC->APB2ENR &= ~(1 << 4))
 #define USART2_PCLK_DI()    (RCC->APB1ENR &= ~(1 << 17))
@@ -537,9 +602,63 @@ typedef struct {
 #define USART_CR3_ONEBIT                   11  /* One sample bit method enable            */
 
 /* ========================================================================== */
+/*   TIM Peripheral Clock Macros                                              */
+/* ========================================================================== */
+/* TIM1, TIM8, TIM9, TIM10, TIM11 are on APB2; all other timers are on APB1 */
+#define TIM1_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB2ENR, 0U)
+#define TIM2_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB1ENR, 0U)
+#define TIM3_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB1ENR, 1U)
+#define TIM4_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB1ENR, 2U)
+#define TIM5_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB1ENR, 3U)
+#define TIM6_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB1ENR, 4U)
+#define TIM7_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB1ENR, 5U)
+#define TIM8_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB2ENR, 1U)
+#define TIM9_PCLK_EN()      RCC_PCLK_ENABLE(RCC->APB2ENR, 16U)
+#define TIM10_PCLK_EN()     RCC_PCLK_ENABLE(RCC->APB2ENR, 17U)
+#define TIM11_PCLK_EN()     RCC_PCLK_ENABLE(RCC->APB2ENR, 18U)
+#define TIM12_PCLK_EN()     RCC_PCLK_ENABLE(RCC->APB1ENR, 6U)
+#define TIM13_PCLK_EN()     RCC_PCLK_ENABLE(RCC->APB1ENR, 7U)
+#define TIM14_PCLK_EN()     RCC_PCLK_ENABLE(RCC->APB1ENR, 8U)
+
+#define TIM1_PCLK_DI()      (RCC->APB2ENR &= ~(1 << 0))
+#define TIM2_PCLK_DI()      (RCC->APB1ENR &= ~(1 << 0))
+#define TIM3_PCLK_DI()      (RCC->APB1ENR &= ~(1 << 1))
+#define TIM4_PCLK_DI()      (RCC->APB1ENR &= ~(1 << 2))
+#define TIM5_PCLK_DI()      (RCC->APB1ENR &= ~(1 << 3))
+#define TIM6_PCLK_DI()      (RCC->APB1ENR &= ~(1 << 4))
+#define TIM7_PCLK_DI()      (RCC->APB1ENR &= ~(1 << 5))
+#define TIM8_PCLK_DI()      (RCC->APB2ENR &= ~(1 << 1))
+#define TIM9_PCLK_DI()      (RCC->APB2ENR &= ~(1 << 16))
+#define TIM10_PCLK_DI()     (RCC->APB2ENR &= ~(1 << 17))
+#define TIM11_PCLK_DI()     (RCC->APB2ENR &= ~(1 << 18))
+#define TIM12_PCLK_DI()     (RCC->APB1ENR &= ~(1 << 6))
+#define TIM13_PCLK_DI()     (RCC->APB1ENR &= ~(1 << 7))
+#define TIM14_PCLK_DI()     (RCC->APB1ENR &= ~(1 << 8))
+
+/* ========================================================================== */
+/*   TIM Peripheral peripheral reset register
+ * (Pushes the hardware reset signal high, Pulls the reset signal back low)   */
+/* ========================================================================== */
+
+#define TIM1_REG_RESET()    do{RCC->APB2RSTR |= (1 << 0);  RCC->APB2RSTR &= ~(1 << 0);}while(0)   /* RESET TIM1 REGISTER  */
+#define TIM2_REG_RESET()    do{RCC->APB1RSTR |= (1 << 0);  RCC->APB1RSTR &= ~(1 << 0);}while(0)   /* RESET TIM2 REGISTER  */
+#define TIM3_REG_RESET()    do{RCC->APB1RSTR |= (1 << 1);  RCC->APB1RSTR &= ~(1 << 1);}while(0)   /* RESET TIM3 REGISTER  */
+#define TIM4_REG_RESET()    do{RCC->APB1RSTR |= (1 << 2);  RCC->APB1RSTR &= ~(1 << 2);}while(0)   /* RESET TIM4 REGISTER  */
+#define TIM5_REG_RESET()    do{RCC->APB1RSTR |= (1 << 3);  RCC->APB1RSTR &= ~(1 << 3);}while(0)   /* RESET TIM5 REGISTER  */
+#define TIM6_REG_RESET()    do{RCC->APB1RSTR |= (1 << 4);  RCC->APB1RSTR &= ~(1 << 4);}while(0)   /* RESET TIM6 REGISTER  */
+#define TIM7_REG_RESET()    do{RCC->APB1RSTR |= (1 << 5);  RCC->APB1RSTR &= ~(1 << 5);}while(0)   /* RESET TIM7 REGISTER  */
+#define TIM8_REG_RESET()    do{RCC->APB2RSTR |= (1 << 1);  RCC->APB2RSTR &= ~(1 << 1);}while(0)   /* RESET TIM8 REGISTER  */
+#define TIM9_REG_RESET()    do{RCC->APB2RSTR |= (1 << 16); RCC->APB2RSTR &= ~(1 << 16);}while(0)  /* RESET TIM9 REGISTER  */
+#define TIM10_REG_RESET()   do{RCC->APB2RSTR |= (1 << 17); RCC->APB2RSTR &= ~(1 << 17);}while(0)  /* RESET TIM10 REGISTER */
+#define TIM11_REG_RESET()   do{RCC->APB2RSTR |= (1 << 18); RCC->APB2RSTR &= ~(1 << 18);}while(0)  /* RESET TIM11 REGISTER */
+#define TIM12_REG_RESET()   do{RCC->APB1RSTR |= (1 << 6);  RCC->APB1RSTR &= ~(1 << 6);}while(0)   /* RESET TIM12 REGISTER */
+#define TIM13_REG_RESET()   do{RCC->APB1RSTR |= (1 << 7);  RCC->APB1RSTR &= ~(1 << 7);}while(0)   /* RESET TIM13 REGISTER */
+#define TIM14_REG_RESET()   do{RCC->APB1RSTR |= (1 << 8);  RCC->APB1RSTR &= ~(1 << 8);}while(0)   /* RESET TIM14 REGISTER */
+
+/* ========================================================================== */
 /*   PWR: clock macros and bit positions                                      */
 /* ========================================================================== */
-#define PWR_PCLK_EN()       (RCC->APB1ENR |= (1 << 28))
+#define PWR_PCLK_EN()       RCC_PCLK_ENABLE(RCC->APB1ENR, 28U)
 #define PWR_PCLK_DI()       (RCC->APB1ENR &= ~(1 << 28))
 
 #define PWR_CR_VOS                         14  /* Regulator voltage scaling [15:14], 11 = scale 1 */
@@ -562,7 +681,7 @@ typedef struct {
 /*   SYSCFG Peripheral Clock Macros                                           */
 /* ========================================================================== */
 /* SYSCFG is on the APB2 bus */
-#define SYSCFG_PCLK_EN()    (RCC->APB2ENR |= (1 << 14))
+#define SYSCFG_PCLK_EN()    RCC_PCLK_ENABLE(RCC->APB2ENR, 14U)
 #define SYSCFG_PCLK_DI()    (RCC->APB2ENR &= ~(1 << 14))
 
 /**
@@ -636,5 +755,6 @@ typedef enum {
 #include "stm32f446xx_spi.h"
 #include "stm32f446xx_i2c.h"
 #include "stm32f446xx_uart.h"
+#include "stm32f446xx_tim.h"
 
 #endif /* INC_STM32F446XX_H_ */

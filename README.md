@@ -20,6 +20,7 @@ Target board: **NUCLEO-F446RE**. Toolchain: **STM32CubeIDE** (arm-none-eabi-gcc)
 | RCC    | `stm32f446xx_rcc.*`  | clock setup up to 180 MHz (HSE/HSI + PLL), reads SYSCLK / HCLK / PCLK1 / PCLK2 |
 | SysTick| `stm32f446xx_systick.*` | 1 ms tick, `SYSTICK_GetTick`, `SYSTICK_DelayMs` |
 | NVIC   | `stm32f446xx_nvic.*` | enable/disable and priority for IRQ 0..96 |
+| TIM    | `stm32f446xx_tim.*`  | time base (TIM1..TIM14), timer clock, PWM output on every channel |
 
 `stm32f446xx.h` is the device header: memory map, register structs, clock and
 reset macros, bit positions, IRQ numbers. It includes every driver header, so
@@ -69,6 +70,7 @@ make test                  # build, flash and run the driver tests
 | `spi_message_receive_it.c` | SPI interrupt receive, printf over SWV | Raspberry Pi Pico 2 W as slave |
 | `uart_tx.c`                | UART send on button press              | none (ST-LINK virtual COM port) |
 | `uart_cmd_handling_it.c`   | UART interrupt command shell           | none (ST-LINK virtual COM port) |
+| `tim_pwm_rgb.c`            | fade an RGB LED with TIM3 PWM          | RGB LED on PA6 / PA7 / PB0 |
 
 The UART examples need the UART driver to be implemented first.
 
