@@ -440,12 +440,46 @@ DRV_Status_t UART_ReceiveData(UART_Handle_t *pUARTHandle, uint8_t *pRxBuffer, ui
 	 *    Reading DR clears RXNE.
 	 * 4. return DRV_OK */
 
-	/* TODO: implement */
-	(void)pUARTHandle;
-	(void)pRxBuffer;
-	(void)Len;
-	(void)Timeout;
-	return DRV_ERROR;
+	uint32_t start;
+	DRV_Status_t status;
+	if (pRxBuffer == NULL || Len == 0) {
+		return DRV_ERROR;
+	}
+
+	start = SYSTICK_GetTick();
+	
+	while (Len > 0U) {
+		status = wait_uart_status(pUARTHandle->Instance, UART_FLAG_RXNE, start, Timeout);
+		if (status == DRV_TIMEOUT) {
+			return DRV_TIMEOUT;
+		}
+
+		if (pUARTHandle->Config.WordLength == UART_WORDLEN_9BITS) {
+			if (pUARTHandle->Config.ParityControl == UART_PARITY_DISABLE) {
+				// 9 data bits, no parity: load 16-bit value, advance by 2 bytes
+				*(uint16_t *)pRxBuffer = pUARTHandle->Instance->DR & 0x01FF;
+				pRxBuffer += 2;
+			} else {
+				// Parity on: Bit 8 is hardware parity. 8 data bits, advance by 1 byte
+				*pRxBuffer = pUARTHandle->Instance->DR & 0xFF;
+				pRxBuffer++;
+			}
+		} else if (pUARTHandle->Config.WordLength == UART_WORDLEN_8BITS) {
+			if (pUARTHandle->Config.ParityControl == UART_PARITY_DISABLE) {
+				// 8 data bits, no parity: load 8-bit value, advance by 1 byte
+				*pRxBuffer = pUARTHandle->Instance->DR & 0xFF;
+				pRxBuffer++;
+			} else {
+				// Parity on: Bit 7 is hardware parity. 7 data bits, advance by 1 byte
+				*pRxBuffer = pUARTHandle->Instance->DR & 0x7F;
+				pRxBuffer++;
+			}
+		}
+
+		Len--;
+	}
+	
+	return DRV_OK;
 }
 
 /******************************************************************************************
