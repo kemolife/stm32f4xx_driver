@@ -91,7 +91,9 @@ uint8_t SYSTICK_IsTimeout(uint32_t start, uint32_t timeout_ms) {
 	if (timeout_ms == DRV_MAX_DELAY) {
 		return 0U;
 	}
-	return ((SYSTICK_GetTick() - start) >= timeout_ms) ? 1U : 0U;
+	/* start is taken somewhere inside a millisecond, so the first tick after it can
+	 * come almost at once. '>' (not '>=') guarantees at least timeout_ms full ms. */
+	return ((SYSTICK_GetTick() - start) > timeout_ms) ? 1U : 0U;
 }
 
 /******************************************************************************************
