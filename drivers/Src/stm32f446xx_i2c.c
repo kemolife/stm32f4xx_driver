@@ -9,6 +9,14 @@
 #include <stdint.h>
 #include "stm32f446xx.h"
 
+/* ACK configured in I2C_Init, per instance. Hardware clears CR1 ACK while PE = 0, so the
+ * value written by I2C_Init is lost; I2C_PeripheralControl(ENABLE) writes it again. */
+static uint8_t ack_configured[3];
+
+static uint8_t i2c_index(I2C_RegDef_t *pI2Cx) {
+	return (pI2Cx == I2C1) ? 0U : (pI2Cx == I2C2) ? 1U : 2U;
+}
+
 static void clear_ADDR_flag(I2C_Handle_t *pI2CHandle);
 static DRV_Status_t wait_sr1(I2C_RegDef_t *pI2Cx, uint32_t bit, uint32_t start, uint32_t Timeout);
 static DRV_Status_t master_abort(I2C_Handle_t *pI2CHandle, DRV_Status_t status);
@@ -108,6 +116,7 @@ void I2C_Init(I2C_Handle_t *pI2CHandle) {
     // config CR1
     tempreg |= pI2CHandle->Config.ACKControl << I2C_CR1_ACK;
     pI2CHandle->Instance->CR1 = tempreg;
+    ack_configured[i2c_index(pI2CHandle->Instance)] = (pI2CHandle->Config.ACKControl == I2C_ACK_ENABLE);
     
 	// configure PCLK
 	tempreg = 0;
@@ -389,12 +398,16 @@ DRV_Status_t I2C_MasterReceiveData(I2C_Handle_t *pI2CHandle, uint8_t *pRxBuffer,
  * @return             - none
  *
  * @Note               - call this only after I2C_Init, because CCR, TRISE and FREQ can
- *                       only be programmed while PE is 0
+ *                       only be programmed while PE is 0. ACK is set here, after PE,
+ *                       because hardware clears it while PE is 0
  *
  ******************************************************************************************/
 void I2C_PeripheralControl(I2C_RegDef_t *pI2Cx, DRV_State_t State) {
 	if (State == DRV_ENABLE) {
 		pI2Cx->CR1 |= (1U << I2C_CR1_PE);
+		if (ack_configured[i2c_index(pI2Cx)]) {
+			I2C_ManageAcking(pI2Cx, I2C_ACK_ENABLE);
+		}
 	} else {
 		pI2Cx->CR1 &= ~(1U << I2C_CR1_PE);
 	}
