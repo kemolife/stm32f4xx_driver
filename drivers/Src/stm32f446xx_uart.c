@@ -184,9 +184,19 @@ void UART_Init(UART_Handle_t *pUARTHandle) {
 void UART_DeInit(UART_RegDef_t *pUARTx) {
 	/* 1. Compare pUARTx against the six instances and call the matching
 	 *    *_REG_RESET() macro from stm32f446xx.h. */
-
-	/* TODO: implement */
-	(void)pUARTx;
+	if (pUARTx == USART1) {
+		USART1_REG_RESET();
+	} else if (pUARTx == USART2) {
+		USART2_REG_RESET();
+	} else if (pUARTx == USART3) {
+		USART3_REG_RESET();
+	} else if (pUARTx == UART4) {
+		UART4_REG_RESET();
+	} else if (pUARTx == UART5) {
+		UART5_REG_RESET();
+	} else if (pUARTx == USART6) {
+		USART6_REG_RESET();
+	}
 }
 
 /******************************************************************************************
@@ -329,9 +339,7 @@ void UART_ClearFlag(UART_RegDef_t *pUARTx, uint32_t FlagName) {
 	 *    read SR -> read DR sequence instead. Decide if you want to handle
 	 *    that here or leave it to the IRQ handler. */
 
-	/* TODO: implement */
-	(void)pUARTx;
-	(void)FlagName;
+	pUARTx->SR &= ~FlagName;
 }
 
 /******************************************************************************************
@@ -478,7 +486,7 @@ DRV_Status_t UART_ReceiveData(UART_Handle_t *pUARTHandle, uint8_t *pRxBuffer, ui
 
 		Len--;
 	}
-	
+
 	return DRV_OK;
 }
 
@@ -507,11 +515,21 @@ DRV_Status_t UART_SendDataIT(UART_Handle_t *pUARTHandle, uint8_t *pTxBuffer, uin
 	 *      d. set TCIE   -> used to know when the last frame has left the wire
 	 * 4. return DRV_OK  (see SPI_SendDataIT for the same pattern) */
 
-	/* TODO: implement */
-	(void)pUARTHandle;
-	(void)pTxBuffer;
-	(void)Len;
-	return DRV_ERROR;
+	if (pTxBuffer == NULL || Len == 0) {
+		return DRV_ERROR;
+	}
+	if (pUARTHandle->TxBusyState == UART_BUSY_IN_TX) {
+		return DRV_BUSY;
+	}
+
+	pUARTHandle->pTxBuffer = pTxBuffer;
+	pUARTHandle->TxLen = Len;
+	pUARTHandle->TxBusyState = UART_BUSY_IN_TX;
+	pUARTHandle->Instance->CR1 |= (1U << USART_CR1_TXEIE); // Enable TXE interrupt
+	/* TCIE is enabled later, by the TXE handler after the last frame: TC is already 1
+	 * after reset, so enabling it here would fire at once. */
+
+	return DRV_OK;
 }
 
 /******************************************************************************************
@@ -539,11 +557,23 @@ DRV_Status_t UART_ReceiveDataIT(UART_Handle_t *pUARTHandle, uint8_t *pRxBuffer, 
 	 *      d. optional: set CR3 EIE for FE/NF, and CR1 PEIE if parity is on
 	 * 4. return DRV_OK */
 
-	/* TODO: implement */
-	(void)pUARTHandle;
-	(void)pRxBuffer;
-	(void)Len;
-	return DRV_ERROR;
+	if (pRxBuffer == NULL || Len == 0) {
+		return DRV_ERROR;
+	}
+	if (pUARTHandle->RxBusyState == UART_BUSY_IN_RX) {
+		return DRV_BUSY;
+	}
+
+	pUARTHandle->pRxBuffer = pRxBuffer;
+	pUARTHandle->RxLen = Len;
+	pUARTHandle->RxBusyState = UART_BUSY_IN_RX;
+	pUARTHandle->Instance->CR1 |= (1U << USART_CR1_RXNEIE); // Enable RXNE interrupt
+	pUARTHandle->Instance->CR3 |= (1U << USART_CR3_EIE);   // Enable Error interrupt
+	if (pUARTHandle->Config.ParityControl != UART_PARITY_DISABLE) {
+		pUARTHandle->Instance->CR1 |= (1U << USART_CR1_PEIE); // Enable Parity Error interrupt
+	}
+
+	return DRV_OK;
 }
 
 /******************************************************************************************
@@ -564,9 +594,7 @@ void UART_IRQInterruptConfig(uint8_t IRQNumber, DRV_State_t State) {
 	 *    The NVIC logic lives in stm32f446xx_nvic.c for every driver,
 	 *    see GPIO_IRQInterruptConfig for the same wrapper. */
 
-	/* TODO: implement */
-	(void)IRQNumber;
-	(void)State;
+	NVIC_IRQInterruptConfig(IRQNumber, State);
 }
 
 /******************************************************************************************
@@ -585,9 +613,7 @@ void UART_IRQInterruptConfig(uint8_t IRQNumber, DRV_State_t State) {
 void UART_IRQPriorityConfig(uint8_t IRQNumber, uint32_t IRQPriority) {
 	/* 1. One line: call NVIC_IRQPriorityConfig(IRQNumber, IRQPriority). */
 
-	/* TODO: implement */
-	(void)IRQNumber;
-	(void)IRQPriority;
+	NVIC_IRQPriorityConfig(IRQNumber, IRQPriority);
 }
 
 /******************************************************************************************
@@ -633,8 +659,69 @@ void UART_IRQHandling(UART_Handle_t *pUARTHandle) {
 	 * 8. PE && PEIE:
 	 *      wait RXNE, then read SR -> read DR, callback UART_ERROR_PE */
 
-	/* TODO: implement */
-	(void)pUARTHandle;
+	UART_RegDef_t *pUART = pUARTHandle->Instance;
+	uint32_t sr  = pUART->SR;
+	uint32_t cr1 = pUART->CR1;
+	uint32_t cr3 = pUART->CR3;
+	uint8_t  dr_read = 0;   /* 1 once DR was read after SR: that clears IDLE/ORE/FE/NF/PE */
+	uint8_t  dr_clear = 0;  /* 1 if a flag was seen that needs the SR -> DR sequence       */
+
+	/* 1. TC: the last frame has left the wire */
+	if ((sr & UART_FLAG_TC) && (cr1 & (1U << USART_CR1_TCIE)) &&
+	    pUARTHandle->TxBusyState == UART_BUSY_IN_TX && pUARTHandle->TxLen == 0U) {
+		UART_HandleTCInterrupt(pUARTHandle);
+	}
+
+	/* 2. TXE: DR is empty, feed the next frame */
+	if ((sr & UART_FLAG_TXE) && (cr1 & (1U << USART_CR1_TXEIE)) &&
+	    pUARTHandle->TxBusyState == UART_BUSY_IN_TX) {
+		UART_HandleTXEInterrupt(pUARTHandle);
+	}
+
+	/* 3. RXNE: a frame arrived. Reading DR (after SR) also clears ORE/FE/NF/PE/IDLE */
+	if ((sr & UART_FLAG_RXNE) && (cr1 & (1U << USART_CR1_RXNEIE)) &&
+	    pUARTHandle->RxBusyState == UART_BUSY_IN_RX) {
+		UART_HandleRXNEInterrupt(pUARTHandle);
+		dr_read = 1;
+	}
+
+	/* 4. CTS */
+	if ((sr & UART_FLAG_CTS) && (cr3 & (1U << USART_CR3_CTSIE))) {
+		pUART->SR &= ~UART_FLAG_CTS;
+		UART_ApplicationEventCallback(pUARTHandle, UART_EVENT_CTS);
+	}
+
+	/* 5. IDLE */
+	if ((sr & UART_FLAG_IDLE) && (cr1 & (1U << USART_CR1_IDLEIE))) {
+		dr_clear = 1;
+		UART_ApplicationEventCallback(pUARTHandle, UART_EVENT_IDLE);
+	}
+
+	/* 6. Errors. ORE is also reported when only RXNEIE is on (it raises the same IRQ) */
+	if ((sr & UART_FLAG_ORE) && ((cr3 & (1U << USART_CR3_EIE)) || (cr1 & (1U << USART_CR1_RXNEIE)))) {
+		dr_clear = 1;
+		UART_ApplicationEventCallback(pUARTHandle, UART_ERROR_ORE);
+	}
+	if ((sr & UART_FLAG_FE) && (cr3 & (1U << USART_CR3_EIE))) {
+		dr_clear = 1;
+		UART_ApplicationEventCallback(pUARTHandle, UART_ERROR_FE);
+	}
+	if ((sr & UART_FLAG_NF) && (cr3 & (1U << USART_CR3_EIE))) {
+		dr_clear = 1;
+		UART_ApplicationEventCallback(pUARTHandle, UART_ERROR_NE);
+	}
+	if ((sr & UART_FLAG_PE) && (cr1 & (1U << USART_CR1_PEIE))) {
+		dr_clear = 1;
+		UART_ApplicationEventCallback(pUARTHandle, UART_ERROR_PE);
+	}
+
+	/* 7. Clear IDLE/ORE/FE/NF/PE: read SR, then DR. Skip it if the RXNE handler
+	 *    already did it, a second DR read would eat the next received frame. */
+	if (dr_clear && !dr_read) {
+		volatile uint32_t tmp = pUART->SR;
+		tmp = pUART->DR;
+		(void)tmp;
+	}
 }
 
 /******************************************************************************************
@@ -655,8 +742,30 @@ static void UART_HandleTXEInterrupt(UART_Handle_t *pUARTHandle) {
 	 * 2. If TxLen == 0 after that: clear TXEIE. Otherwise TXE fires forever,
 	 *    because DR stays empty. TC will fire once the shift register is done. */
 
-	/* TODO: implement */
-	(void)pUARTHandle;
+	if (pUARTHandle->TxLen > 0U) {
+		if (pUARTHandle->Config.WordLength == UART_WORDLEN_9BITS) {
+			if (pUARTHandle->Config.ParityControl == UART_PARITY_DISABLE) {
+				// 9 data bits, no parity: load 16-bit value, advance by 2 bytes
+				pUARTHandle->Instance->DR = (*(uint16_t *)pUARTHandle->pTxBuffer) & 0x01FF;
+				pUARTHandle->pTxBuffer += 2;
+			} else {
+				// Parity on: Bit 8 is hardware parity. 8 data bits, advance by 1 byte
+				pUARTHandle->Instance->DR = (*pUARTHandle->pTxBuffer) & 0xFF;
+				pUARTHandle->pTxBuffer++;
+			}
+		} else if (pUARTHandle->Config.WordLength == UART_WORDLEN_8BITS) {
+			pUARTHandle->Instance->DR = *pUARTHandle->pTxBuffer & 0xFF;
+			pUARTHandle->pTxBuffer++;
+		}
+		pUARTHandle->TxLen--;
+	}
+
+	if (pUARTHandle->TxLen == 0U) {
+		/* All frames are in DR / the shift register. Stop TXE (it would fire forever
+		 * on an empty DR) and wait for TC to know the last frame has left the wire. */
+		pUARTHandle->Instance->CR1 &= ~(1U << USART_CR1_TXEIE);
+		pUARTHandle->Instance->CR1 |= (1U << USART_CR1_TCIE);
+	}
 }
 
 /******************************************************************************************
@@ -677,8 +786,12 @@ static void UART_HandleTCInterrupt(UART_Handle_t *pUARTHandle) {
 	 * 3. TxBusyState = UART_READY, pTxBuffer = NULL, TxLen = 0.
 	 * 4. UART_ApplicationEventCallback(pUARTHandle, UART_EVENT_TX_CMPLT). */
 
-	/* TODO: implement */
-	(void)pUARTHandle;
+	pUARTHandle->Instance->SR &= ~UART_FLAG_TC; // Clear TC flag
+	pUARTHandle->Instance->CR1 &= ~(1U << USART_CR1_TCIE);
+	pUARTHandle->TxBusyState = UART_READY;
+	pUARTHandle->pTxBuffer = NULL;
+	pUARTHandle->TxLen = 0;
+	UART_ApplicationEventCallback(pUARTHandle, UART_EVENT_TX_CMPLT);
 }
 
 /******************************************************************************************
@@ -701,8 +814,39 @@ static void UART_HandleRXNEInterrupt(UART_Handle_t *pUARTHandle) {
 	 *      b. RxBusyState = UART_READY, pRxBuffer = NULL
 	 *      c. UART_ApplicationEventCallback(pUARTHandle, UART_EVENT_RX_CMPLT) */
 
-	/* TODO: implement */
-	(void)pUARTHandle;
+	if (pUARTHandle->RxLen > 0U) {
+		if (pUARTHandle->Config.WordLength == UART_WORDLEN_9BITS) {
+			if (pUARTHandle->Config.ParityControl == UART_PARITY_DISABLE) {
+				// 9 data bits, no parity: load 16-bit value, advance by 2 bytes
+				*(uint16_t *)pUARTHandle->pRxBuffer = pUARTHandle->Instance->DR & 0x01FF;
+				pUARTHandle->pRxBuffer += 2;
+			} else {
+				// Parity on: Bit 8 is hardware parity. 8 data bits, advance by 1 byte
+				*pUARTHandle->pRxBuffer = pUARTHandle->Instance->DR & 0xFF;
+				pUARTHandle->pRxBuffer++;
+			}
+		} else if (pUARTHandle->Config.WordLength == UART_WORDLEN_8BITS) {
+			if (pUARTHandle->Config.ParityControl == UART_PARITY_DISABLE) {
+				// 8 data bits, no parity: load 8-bit value, advance by 1 byte
+				*pUARTHandle->pRxBuffer = pUARTHandle->Instance->DR & 0xFF;
+				pUARTHandle->pRxBuffer++;
+			} else {
+				// Parity on: Bit 7 is hardware parity. 7 data bits, advance by 1 byte
+				*pUARTHandle->pRxBuffer = pUARTHandle->Instance->DR & 0x7F;
+				pUARTHandle->pRxBuffer++;
+			}
+		}
+		pUARTHandle->RxLen--;
+	}
+
+	if (pUARTHandle->RxLen == 0U) {
+		pUARTHandle->Instance->CR1 &= ~(1U << USART_CR1_RXNEIE);
+		pUARTHandle->Instance->CR1 &= ~(1U << USART_CR1_PEIE);
+		pUARTHandle->Instance->CR3 &= ~(1U << USART_CR3_EIE);
+		pUARTHandle->RxBusyState = UART_READY;
+		pUARTHandle->pRxBuffer = NULL;
+		UART_ApplicationEventCallback(pUARTHandle, UART_EVENT_RX_CMPLT);
+	}
 }
 
 __attribute__((weak)) void UART_ApplicationEventCallback(UART_Handle_t *pUARTHandle, uint8_t AppEv)
