@@ -4,11 +4,9 @@
  *  Created on: 28 Sept 2026
  *  Author: vitaliiantoniuk
  *
- *  SKELETON ONLY. Every public function below compiles but does nothing yet.
- *  The numbered comments inside each body are the steps to implement. They
- *  follow RM0390 section 25 (USART). Validate each step against the reference
- *  manual, then replace the TODO with code. Demo apps: Src/uart_tx.c and
- *  Src/uart_cmd_handling_it.c. On-target tests: tests/target/uart_driver_test.c.
+ *  Polling and interrupt driver for USART1..3, 6 and UART4/5. See RM0390 section 25.
+ *  Demo apps: Src/uart_tx.c and Src/uart_cmd_handling_it.c.
+ *  On-target tests: tests/target/test_uart.c.
  */
 
 #include <stddef.h>
@@ -43,10 +41,6 @@ static DRV_Status_t wait_uart_status(UART_RegDef_t *pUARTx, uint32_t flag, uint3
  *
  ******************************************************************************************/
 void UART_PeriClockControl(UART_RegDef_t *pUARTx, DRV_State_t State) {
-	/* 1. If State == DRV_ENABLE, compare pUARTx against USART1, USART2, USART3,
-	 *    UART4, UART5, USART6 and call the matching *_PCLK_EN() macro.
-	 * 2. Otherwise call the matching *_PCLK_DI() macro.
-	 * 3. An unknown pointer must do nothing (no default branch that touches RCC). */
 	if (State == DRV_ENABLE) {
 		if (pUARTx == USART1) {
 			USART1_PCLK_EN();
@@ -92,37 +86,8 @@ void UART_PeriClockControl(UART_RegDef_t *pUARTx, DRV_State_t State) {
  *
  ******************************************************************************************/
 void UART_Init(UART_Handle_t *pUARTHandle) {
-	/* ---------------- CR1 ---------------- */
-	/* 1. Start from tempreg = 0 (32-bit, OVER8 lives at bit 15).
-	 * 2. Mode:
-	 *      UART_MODE_ONLY_RX -> set RE
-	 *      UART_MODE_ONLY_TX -> set TE
-	 *      UART_MODE_TXRX    -> set RE and TE
-	 * 3. WordLength -> write it to M (bit 12).
-	 * 4. ParityControl:
-	 *      UART_PARITY_EN_EVEN -> set PCE, clear PS
-	 *      UART_PARITY_EN_ODD  -> set PCE, set PS
-	 *      UART_PARITY_DISABLE -> leave both 0
-	 *    Note: parity takes the MSB of the frame. 8-bit + parity = 7 data bits.
-	 * 5. OverSampling -> write it to OVER8 (bit 15). BRR depends on it,
-	 *    so CR1 must be written before step 10.
-	 * 6. Write tempreg to CR1. Do NOT set UE here. */
-
-	/* ---------------- CR2 ---------------- */
-	/* 7. tempreg = 0, put NoOfStopBits into STOP[13:12], write CR2.
-	 *    Values 0.5 and 1.5 stop bits are for smartcard mode; UART4/UART5
-	 *    support them too, but they are rarely needed. */
-
-	/* ---------------- CR3 ---------------- */
-	/* 8. tempreg = 0, then HWFlowControl:
-	 *      UART_HW_FLOW_CTRL_CTS     -> set CTSE
-	 *      UART_HW_FLOW_CTRL_RTS     -> set RTSE
-	 *      UART_HW_FLOW_CTRL_CTS_RTS -> set both
-	 *    UART4 and UART5 have no CTS/RTS pins, so ignore flow control for them.
-	 * 9. Write tempreg to CR3. */
-
-	/* ---------------- BRR ---------------- */
-	/* 10. Call UART_SetBaudRate(pUARTHandle->Instance, Baud). */
+	/* Parity takes the MSB of the frame: 8-bit + parity = 7 data bits.
+	 * UE is not set here, UART_PeripheralControl does it after configuration. */
 	uint32_t tempreg = 0;
 	if (pUARTHandle->Config.Mode == UART_MODE_ONLY_RX) {
 		tempreg |= 1U << USART_CR1_RE;
@@ -182,8 +147,6 @@ void UART_Init(UART_Handle_t *pUARTHandle) {
  *
  ******************************************************************************************/
 void UART_DeInit(UART_RegDef_t *pUARTx) {
-	/* 1. Compare pUARTx against the six instances and call the matching
-	 *    *_REG_RESET() macro from stm32f446xx.h. */
 	if (pUARTx == USART1) {
 		USART1_REG_RESET();
 	} else if (pUARTx == USART2) {
@@ -213,8 +176,6 @@ void UART_DeInit(UART_RegDef_t *pUARTx) {
  *
  ******************************************************************************************/
 void UART_PeripheralControl(UART_RegDef_t *pUARTx, DRV_State_t State) {
-	/* 1. DRV_ENABLE  -> CR1 |=  (1 << USART_CR1_UE)
-	 * 2. DRV_DISABLE -> CR1 &= ~(1 << USART_CR1_UE) */
 	if (State == DRV_ENABLE) {
 		pUARTx->CR1 |= (1U << USART_CR1_UE);
 	}
@@ -238,26 +199,10 @@ void UART_PeripheralControl(UART_RegDef_t *pUARTx, DRV_State_t State) {
  *
  ******************************************************************************************/
 void UART_SetBaudRate(UART_RegDef_t *pUARTx, uint32_t BaudRate) {
-	/* 1. Get the bus clock:
-	 *      USART1, USART6 -> RCC_GetPCLK2Value()
-	 *      others         -> RCC_GetPCLK1Value()
-	 * 2. RM0390: USARTDIV = fPCLK / (8 * (2 - OVER8) * BaudRate)
-	 *    Use integers only, scaled by 100 to keep two decimals:
-	 *      OVER8 = 1: usartdiv = (25 * PCLKx) / (2 * BaudRate)
-	 *      OVER8 = 0: usartdiv = (25 * PCLKx) / (4 * BaudRate)
-	 *    Check: 25 * 90 MHz = 2.25e9, still fits in uint32_t.
-	 * 3. mantissa = usartdiv / 100
-	 * 4. fraction_x100 = usartdiv - (mantissa * 100)
-	 * 5. Round the fraction to the register resolution:
-	 *      OVER8 = 1: fraction = ((fraction_x100 * 8)  + 50) / 100, keep 3 bits (& 0x07)
-	 *      OVER8 = 0: fraction = ((fraction_x100 * 16) + 50) / 100, keep 4 bits (& 0x0F)
-	 *    If rounding overflows (result 8 or 16), add 1 to mantissa and set fraction 0.
-	 *    With OVER8 = 1, BRR bit 3 must stay 0.
-	 * 6. BRR = (mantissa << USART_BRR_DIV_MANTISSA) | fraction
-	 *
-	 * Golden values to validate by hand (PCLK = 16 MHz, OVER8 = 0):
-	 *      9600   -> USARTDIV 104.1875 -> BRR 0x0683
-	 *      115200 -> USARTDIV   8.6875 -> BRR 0x008B */
+	/* RM0390: USARTDIV = fPCLK / (8 * (2 - OVER8) * BaudRate), computed in integers
+	 * scaled by 100. The fraction is rounded to 3 bits (OVER8 = 1, BRR bit 3 stays 0)
+	 * or 4 bits (OVER8 = 0); a rounding overflow carries into the mantissa.
+	 * Check values (PCLK = 16 MHz, OVER8 = 0): 9600 -> BRR 0x0683, 115200 -> 0x008B. */
 
 	uint32_t pclk;
 	if (pUARTx == USART1 || pUARTx == USART6) {
@@ -309,9 +254,6 @@ void UART_SetBaudRate(UART_RegDef_t *pUARTx, uint32_t BaudRate) {
  *
  ******************************************************************************************/
 uint8_t UART_GetFlagStatus(UART_RegDef_t *pUARTx, uint32_t FlagName) {
-	/* 1. If (SR & FlagName) is non-zero return UART_FLAG_SET.
-	 * 2. Otherwise return UART_FLAG_RESET. */
-
 	if (pUARTx->SR & FlagName) {
 		return UART_FLAG_SET;
 	}else {
@@ -334,10 +276,7 @@ uint8_t UART_GetFlagStatus(UART_RegDef_t *pUARTx, uint32_t FlagName) {
  *
  ******************************************************************************************/
 void UART_ClearFlag(UART_RegDef_t *pUARTx, uint32_t FlagName) {
-	/* 1. SR &= ~FlagName  (write 0 only to the flag, 1 elsewhere).
-	 * 2. Do not use this for PE, FE, NF, ORE, IDLE. Those need the
-	 *    read SR -> read DR sequence instead. Decide if you want to handle
-	 *    that here or leave it to the IRQ handler. */
+	/* Not for PE, FE, NF, ORE, IDLE: those are cleared by reading SR, then DR. */
 
 	pUARTx->SR &= ~FlagName;
 }
@@ -359,25 +298,6 @@ void UART_ClearFlag(UART_RegDef_t *pUARTx, uint32_t FlagName) {
  *
  ******************************************************************************************/
 DRV_Status_t UART_SendData(UART_Handle_t *pUARTHandle, uint8_t *pTxBuffer, uint32_t Len, uint32_t Timeout) {
-	/* 0. pTxBuffer == NULL or Len == 0 -> return DRV_ERROR.
-	 *    start = SYSTICK_GetTick()   (one timeout for the whole call)
-	 * 1. Loop Len times:
-	 * 2.   Wait until TXE = 1 (DR is free, previous byte moved to shift register).
-	 *      Inside the wait: if (SYSTICK_IsTimeout(start, Timeout)) return DRV_TIMEOUT;
-	 *      (see SPI_SendData for the same pattern)
-	 * 3.   If WordLength == 9 bits:
-	 *        - load 2 bytes: DR = (*(uint16_t *)pTxBuffer) & 0x01FF
-	 *        - no parity: 9 data bits, advance pTxBuffer by 2
-	 *        - parity on: bit 8 is parity (hardware), 8 data bits, advance by 1
-	 *      Else (8 bits):
-	 *        - DR = *pTxBuffer & 0xFF
-	 *        - parity on: only 7 data bits, hardware replaces bit 7
-	 *        - advance pTxBuffer by 1
-	 * 4. After the loop wait until TC = 1 (same timeout check). Only then is the
-	 *    last frame fully out and it is safe to disable UE or switch the line
-	 *    direction.
-	 * 5. return DRV_OK */
-
 	uint32_t start;
 	DRV_Status_t status;
 	if (pTxBuffer == NULL || Len == 0) {
@@ -434,20 +354,6 @@ DRV_Status_t UART_SendData(UART_Handle_t *pUARTHandle, uint8_t *pTxBuffer, uint3
  *
  ******************************************************************************************/
 DRV_Status_t UART_ReceiveData(UART_Handle_t *pUARTHandle, uint8_t *pRxBuffer, uint32_t Len, uint32_t Timeout) {
-	/* 0. pRxBuffer == NULL or Len == 0 -> return DRV_ERROR.
-	 *    start = SYSTICK_GetTick()
-	 * 1. Loop Len times:
-	 * 2.   Wait until RXNE = 1, with the SYSTICK_IsTimeout check -> DRV_TIMEOUT.
-	 * 3.   If WordLength == 9 bits:
-	 *        - no parity: *(uint16_t *)pRxBuffer = DR & 0x01FF, advance by 2
-	 *        - parity on: *pRxBuffer = DR & 0xFF, advance by 1
-	 *      Else (8 bits):
-	 *        - no parity: *pRxBuffer = DR & 0xFF
-	 *        - parity on: *pRxBuffer = DR & 0x7F (bit 7 is the parity bit)
-	 *        - advance by 1
-	 *    Reading DR clears RXNE.
-	 * 4. return DRV_OK */
-
 	uint32_t start;
 	DRV_Status_t status;
 	if (pRxBuffer == NULL || Len == 0) {
@@ -506,15 +412,6 @@ DRV_Status_t UART_ReceiveData(UART_Handle_t *pUARTHandle, uint8_t *pRxBuffer, ui
  *
  ******************************************************************************************/
 DRV_Status_t UART_SendDataIT(UART_Handle_t *pUARTHandle, uint8_t *pTxBuffer, uint32_t Len) {
-	/* 1. pTxBuffer == NULL or Len == 0 -> return DRV_ERROR
-	 * 2. TxBusyState == UART_BUSY_IN_TX -> return DRV_BUSY
-	 * 3. Start:
-	 *      a. save pTxBuffer and Len in the handle
-	 *      b. TxBusyState = UART_BUSY_IN_TX
-	 *      c. set TXEIE  -> the ISR is entered at once, because TXE is already 1
-	 *      d. set TCIE   -> used to know when the last frame has left the wire
-	 * 4. return DRV_OK  (see SPI_SendDataIT for the same pattern) */
-
 	if (pTxBuffer == NULL || Len == 0) {
 		return DRV_ERROR;
 	}
@@ -548,15 +445,6 @@ DRV_Status_t UART_SendDataIT(UART_Handle_t *pUARTHandle, uint8_t *pTxBuffer, uin
  *
  ******************************************************************************************/
 DRV_Status_t UART_ReceiveDataIT(UART_Handle_t *pUARTHandle, uint8_t *pRxBuffer, uint32_t Len) {
-	/* 1. pRxBuffer == NULL or Len == 0 -> return DRV_ERROR
-	 * 2. RxBusyState == UART_BUSY_IN_RX -> return DRV_BUSY
-	 * 3. Start:
-	 *      a. save pRxBuffer and Len in the handle
-	 *      b. RxBusyState = UART_BUSY_IN_RX
-	 *      c. set RXNEIE (this also enables the ORE interrupt)
-	 *      d. optional: set CR3 EIE for FE/NF, and CR1 PEIE if parity is on
-	 * 4. return DRV_OK */
-
 	if (pRxBuffer == NULL || Len == 0) {
 		return DRV_ERROR;
 	}
@@ -590,10 +478,6 @@ DRV_Status_t UART_ReceiveDataIT(UART_Handle_t *pUARTHandle, uint8_t *pRxBuffer, 
  *
  ******************************************************************************************/
 void UART_IRQInterruptConfig(uint8_t IRQNumber, DRV_State_t State) {
-	/* 1. One line: call NVIC_IRQInterruptConfig(IRQNumber, State).
-	 *    The NVIC logic lives in stm32f446xx_nvic.c for every driver,
-	 *    see GPIO_IRQInterruptConfig for the same wrapper. */
-
 	NVIC_IRQInterruptConfig(IRQNumber, State);
 }
 
@@ -611,8 +495,6 @@ void UART_IRQInterruptConfig(uint8_t IRQNumber, DRV_State_t State) {
  *
  ******************************************************************************************/
 void UART_IRQPriorityConfig(uint8_t IRQNumber, uint32_t IRQPriority) {
-	/* 1. One line: call NVIC_IRQPriorityConfig(IRQNumber, IRQPriority). */
-
 	NVIC_IRQPriorityConfig(IRQNumber, IRQPriority);
 }
 
@@ -631,34 +513,6 @@ void UART_IRQPriorityConfig(uint8_t IRQNumber, uint32_t IRQPriority) {
  *
  ******************************************************************************************/
 void UART_IRQHandling(UART_Handle_t *pUARTHandle) {
-	/* Read SR once into a local, and CR1 / CR3 for the enable bits.
-	 *
-	 * 1. TC  && TCIE:
-	 *      if TxBusyState == UART_BUSY_IN_TX and TxLen == 0 -> UART_HandleTCInterrupt()
-	 *
-	 * 2. TXE && TXEIE:
-	 *      if TxBusyState == UART_BUSY_IN_TX -> UART_HandleTXEInterrupt()
-	 *
-	 * 3. RXNE && RXNEIE:
-	 *      if RxBusyState == UART_BUSY_IN_RX -> UART_HandleRXNEInterrupt()
-	 *
-	 * 4. CTS && CTSIE (CR3):   (not on UART4/UART5)
-	 *      clear CTS (write 0), callback UART_EVENT_CTS
-	 *
-	 * 5. IDLE && IDLEIE:
-	 *      clear with read SR -> read DR, callback UART_EVENT_IDLE
-	 *
-	 * 6. ORE && RXNEIE:
-	 *      do NOT clear here if you want the app to read the last byte.
-	 *      callback UART_ERROR_ORE. The app clears it with read SR -> read DR.
-	 *
-	 * 7. EIE (CR3) set, check FE, NF, ORE (multibuffer):
-	 *      FE -> UART_ERROR_FE, NF -> UART_ERROR_NE, ORE -> UART_ERROR_ORE
-	 *      all cleared with read SR -> read DR
-	 *
-	 * 8. PE && PEIE:
-	 *      wait RXNE, then read SR -> read DR, callback UART_ERROR_PE */
-
 	UART_RegDef_t *pUART = pUARTHandle->Instance;
 	uint32_t sr  = pUART->SR;
 	uint32_t cr1 = pUART->CR1;
@@ -737,11 +591,6 @@ void UART_IRQHandling(UART_Handle_t *pUARTHandle) {
  *
  ******************************************************************************************/
 static void UART_HandleTXEInterrupt(UART_Handle_t *pUARTHandle) {
-	/* 1. If TxLen > 0: write one frame to DR (same 8/9-bit and parity rules as
-	 *    UART_SendData), advance pTxBuffer, decrement TxLen.
-	 * 2. If TxLen == 0 after that: clear TXEIE. Otherwise TXE fires forever,
-	 *    because DR stays empty. TC will fire once the shift register is done. */
-
 	if (pUARTHandle->TxLen > 0U) {
 		if (pUARTHandle->Config.WordLength == UART_WORDLEN_9BITS) {
 			if (pUARTHandle->Config.ParityControl == UART_PARITY_DISABLE) {
@@ -781,11 +630,6 @@ static void UART_HandleTXEInterrupt(UART_Handle_t *pUARTHandle) {
  *
  ******************************************************************************************/
 static void UART_HandleTCInterrupt(UART_Handle_t *pUARTHandle) {
-	/* 1. Clear TC (write 0 to SR TC).
-	 * 2. Clear TCIE.
-	 * 3. TxBusyState = UART_READY, pTxBuffer = NULL, TxLen = 0.
-	 * 4. UART_ApplicationEventCallback(pUARTHandle, UART_EVENT_TX_CMPLT). */
-
 	pUARTHandle->Instance->SR &= ~UART_FLAG_TC; // Clear TC flag
 	pUARTHandle->Instance->CR1 &= ~(1U << USART_CR1_TCIE);
 	pUARTHandle->TxBusyState = UART_READY;
@@ -807,13 +651,6 @@ static void UART_HandleTCInterrupt(UART_Handle_t *pUARTHandle) {
  *
  ******************************************************************************************/
 static void UART_HandleRXNEInterrupt(UART_Handle_t *pUARTHandle) {
-	/* 1. Read one frame from DR (same 8/9-bit and parity rules as
-	 *    UART_ReceiveData), advance pRxBuffer, decrement RxLen.
-	 * 2. If RxLen == 0:
-	 *      a. clear RXNEIE
-	 *      b. RxBusyState = UART_READY, pRxBuffer = NULL
-	 *      c. UART_ApplicationEventCallback(pUARTHandle, UART_EVENT_RX_CMPLT) */
-
 	if (pUARTHandle->RxLen > 0U) {
 		if (pUARTHandle->Config.WordLength == UART_WORDLEN_9BITS) {
 			if (pUARTHandle->Config.ParityControl == UART_PARITY_DISABLE) {
