@@ -82,6 +82,9 @@
 #define SYSCFG_BASE           (APB2_BASE + 0x3800U)
 #define NVIC_BASE_ADDR        0xE000E100U
 
+#define DMA1_BASE             (AHB1_BASE + 0x6000U)
+#define DMA2_BASE             (AHB1_BASE + 0x6400U)
+
 /*
  * NVIC register blocks, used as arrays. Use the functions in
  * stm32f446xx_nvic.h instead of touching these directly.
@@ -269,6 +272,23 @@ typedef struct {
     volatile uint32_t OR;      /* TIM option register (TIM2/TIM5/TIM11),  Address offset: 0x50 */
 } TIM_RegDef_t;
 
+typedef struct {
+    volatile uint32_t CR;      /* DMA stream x configuration register,     Address offset: 0x00 */
+    volatile uint32_t NDTR;    /* DMA stream x number of data register,    Address offset: 0x04 */
+    volatile uint32_t PAR;     /* DMA stream x peripheral address register,Address offset: 0x08 */
+    volatile uint32_t M0AR;    /* DMA stream x memory 0 address register,  Address offset: 0x0C */
+    volatile uint32_t M1AR;    /* DMA stream x memory 1 address register,  Address offset: 0x10 */
+    volatile uint32_t FCR;     /* DMA stream x FIFO control register,      Address offset: 0x14 */
+} DMA_Stream_RegDef_t;
+
+typedef struct {
+    volatile uint32_t LISR;    /* DMA low interrupt status register,       Address offset: 0x00 */
+    volatile uint32_t HISR;    /* DMA high interrupt status register,      Address offset: 0x04 */
+    volatile uint32_t LIFCR;   /* DMA low interrupt flag clear register,   Address offset: 0x08 */
+    volatile uint32_t HIFCR;   /* DMA high interrupt flag clear register,  Address offset: 0x0C */
+    volatile DMA_Stream_RegDef_t S[8];  /* DMA stream registers, S[0] = Stream 0, ..., S[7] = Stream 7, Address offset: 0x10-0x2C */
+} DMA_RegDef_t;
+
 #define GPIOA ((GPIO_RegDef_t *)GPIOA_BASE)
 #define GPIOB ((GPIO_RegDef_t *)GPIOB_BASE)
 #define GPIOC ((GPIO_RegDef_t *)GPIOC_BASE)
@@ -316,6 +336,9 @@ typedef struct {
 #define EXTI ((EXTI_RegDef_t *)EXTI_BASE)
 #define SYSCFG ((SYSCFG_RegDef_t *)SYSCFG_BASE)
 
+#define DMA1 ((DMA_RegDef_t *)DMA1_BASE)
+#define DMA2 ((DMA_RegDef_t *)DMA2_BASE)
+
 /* ========================================================================== */
 /*   Peripheral clock enable helper                                           */
 /* ========================================================================== */
@@ -336,6 +359,12 @@ typedef struct {
 #define GPIOG_PCLK_EN()    RCC_PCLK_ENABLE(RCC->AHB1ENR, 6U)  /* Enable GPIOG Clock */
 #define GPIOH_PCLK_EN()    RCC_PCLK_ENABLE(RCC->AHB1ENR, 7U)  /* Enable GPIOH Clock */
 
+/* ========================================================================= */
+/*  DMA Peripheral Clock Enable Macros                                       */
+/* ========================================================================= */
+#define DMA1_PCLK_EN()     RCC_PCLK_ENABLE(RCC->AHB1ENR, 21U)  /* Enable DMA1 Clock */
+#define DMA2_PCLK_EN()     RCC_PCLK_ENABLE(RCC->AHB1ENR, 22U)  /* Enable DMA2 Clock */
+
 /* ========================================================================== */
 /*   GPIO Peripheral Clock Disable Macros                                     */
 /* ========================================================================== */
@@ -348,6 +377,12 @@ typedef struct {
 #define GPIOF_PCLK_DI()    (RCC->AHB1ENR &= ~(1 << 5)) /* Disable GPIOF Clock */
 #define GPIOG_PCLK_DI()    (RCC->AHB1ENR &= ~(1 << 6)) /* Disable GPIOG Clock */
 #define GPIOH_PCLK_DI()    (RCC->AHB1ENR &= ~(1 << 7)) /* Disable GPIOH Clock */
+
+/* ========================================================================= */
+/*  DMA Peripheral Clock Disable Macros                                      */
+/* ========================================================================= */
+#define DMA1_PCLK_DI()     (RCC->AHB1ENR &= ~(1 << 21)) /* Disable DMA1 Clock */
+#define DMA2_PCLK_DI()     (RCC->AHB1ENR &= ~(1 << 22)) /* Disable DMA2 Clock */
 
 /* ========================================================================== */
 /*   GPIO Peripheral peripheral reset register
@@ -602,6 +637,35 @@ typedef struct {
 #define USART_CR3_ONEBIT                   11  /* One sample bit method enable            */
 
 /* ========================================================================== */
+/*   DMA stream bit positions (RM0390, DMA registers)                         */
+/* ========================================================================== */
+
+/* DMA_SxCR, stream configuration. Fields with more than one bit say how many. */
+#define DMA_SxCR_EN                         0  /* Stream enable                           */
+#define DMA_SxCR_DMEIE                      1  /* Direct mode error interrupt enable      */
+#define DMA_SxCR_TEIE                       2  /* Transfer error interrupt enable         */
+#define DMA_SxCR_HTIE                       3  /* Half transfer interrupt enable          */
+#define DMA_SxCR_TCIE                       4  /* Transfer complete interrupt enable      */
+#define DMA_SxCR_PFCTRL                     5  /* Peripheral flow controller              */
+#define DMA_SxCR_DIR                        6  /* Data transfer direction, 2 bits         */
+#define DMA_SxCR_CIRC                       8  /* Circular mode                           */
+#define DMA_SxCR_PINC                       9  /* Peripheral increment mode               */
+#define DMA_SxCR_MINC                      10  /* Memory increment mode                   */
+#define DMA_SxCR_PSIZE                     11  /* Peripheral data size, 2 bits            */
+#define DMA_SxCR_MSIZE                     13  /* Memory data size, 2 bits                */
+#define DMA_SxCR_PL                        16  /* Priority level, 2 bits                  */
+#define DMA_SxCR_CHSEL                     25  /* Channel selection, 3 bits               */
+
+/* Status flags of one stream. LISR/LIFCR hold streams 0..3, HISR/HIFCR streams 4..7.
+ * Each stream owns a group of 6 bits; these are the positions inside the group.
+ * The group starts at bit 0, 6, 16 or 22 (stream number modulo 4). */
+#define DMA_ISR_FEIF                        0  /* FIFO error                              */
+#define DMA_ISR_DMEIF                       2  /* Direct mode error                       */
+#define DMA_ISR_TEIF                        3  /* Transfer error                          */
+#define DMA_ISR_HTIF                        4  /* Half transfer complete                  */
+#define DMA_ISR_TCIF                        5  /* Transfer complete                       */
+
+/* ========================================================================== */
 /*   TIM Peripheral Clock Macros                                              */
 /* ========================================================================== */
 /* TIM1, TIM8, TIM9, TIM10, TIM11 are on APB2; all other timers are on APB1 */
@@ -756,5 +820,6 @@ typedef enum {
 #include "stm32f446xx_i2c.h"
 #include "stm32f446xx_uart.h"
 #include "stm32f446xx_tim.h"
+#include "stm32f446xx_dma.h"
 
 #endif /* INC_STM32F446XX_H_ */

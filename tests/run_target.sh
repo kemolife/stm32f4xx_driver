@@ -66,6 +66,8 @@ EOF
 fi
 
 read -r _ DONE RUN PASSED FAILED SKIPPED CHECKS <<< "$RESULT"
+# openocd prints the counters as hex (0x0); convert to plain numbers before comparing
+DONE=$((DONE)); RUN=$((RUN)); PASSED=$((PASSED)); FAILED=$((FAILED)); SKIPPED=$((SKIPPED)); CHECKS=$((CHECKS))
 CURRENT=$(echo "$OUT" | sed -n 's/^CURRENT //p')
 FIRSTFAIL=$(echo "$OUT" | sed -n 's/^FIRSTFAIL //p')
 

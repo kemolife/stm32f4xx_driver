@@ -686,6 +686,77 @@ static void UART_HandleRXNEInterrupt(UART_Handle_t *pUARTHandle) {
 	}
 }
 
+/******************************************************************************************
+ * DMA transfers. The request mapping is fixed by hardware, RM0390 "DMA request mapping":
+ *   USART1_TX: DMA2 stream 7, channel 4
+ *   USART1_RX: DMA2 stream 2, channel 4 (stream 5 is the alternative)
+ * Only USART1 is mapped so far.
+ ******************************************************************************************/
+
+static DMA_Handle_t usart1_tx_dma = {
+	.Instance = DMA2,
+	.Stream = 7,
+	.Config = {
+		.Channel = 4,
+		.Direction = DMA_DIRECTION_MEM_TO_PERIPH,
+		.Mode = DMA_MODE_NORMAL,
+		.PeriphInc = DMA_INC_DISABLE,   /* always the same data register */
+		.MemInc = DMA_INC_ENABLE,       /* walk through the buffer       */
+		.PeriphDataSize = DMA_DATA_SIZE_BYTE,
+		.MemDataSize = DMA_DATA_SIZE_BYTE,
+		.Priority = DMA_PRIORITY_LOW,
+	},
+};
+
+static DMA_Handle_t usart1_rx_dma = {
+	.Instance = DMA2,
+	.Stream = 2,
+	.Config = {
+		.Channel = 4,
+		.Direction = DMA_DIRECTION_PERIPH_TO_MEM,
+		.Mode = DMA_MODE_NORMAL,
+		.PeriphInc = DMA_INC_DISABLE,
+		.MemInc = DMA_INC_ENABLE,
+		.PeriphDataSize = DMA_DATA_SIZE_BYTE,
+		.MemDataSize = DMA_DATA_SIZE_BYTE,
+		.Priority = DMA_PRIORITY_LOW,
+	},
+};
+
+DRV_Status_t UART_SendDataDMA(UART_Handle_t *pUARTHandle, uint8_t *pTxBuffer, uint32_t Len) {
+	if (pTxBuffer == NULL || Len == 0U || Len > DMA_MAX_TRANSFER_SIZE || pUARTHandle->Instance != USART1) {
+		return DRV_ERROR;
+	}
+
+	/* Check "still running" before touching the UART, so a refused call changes nothing */
+	DMA_PeriClockControl(usart1_tx_dma.Instance, DRV_ENABLE);
+	if (DMA_IsRunning(&usart1_tx_dma)) {
+		return DRV_BUSY;
+	}
+
+	/* RM0390, USART, transmission using DMA: clear TC before the first transfer,
+	 * so a TC left from an earlier transmission is not taken for this one. */
+	UART_ClearFlag(pUARTHandle->Instance, UART_FLAG_TC);
+	pUARTHandle->Instance->CR3 |= (1U << USART_CR3_DMAT);
+
+	return DMA_Start(&usart1_tx_dma, (uint32_t)&pUARTHandle->Instance->DR, (uint32_t)pTxBuffer, Len);
+}
+
+DRV_Status_t UART_ReceiveDataDMA(UART_Handle_t *pUARTHandle, uint8_t *pRxBuffer, uint32_t Len) {
+	if (pRxBuffer == NULL || Len == 0U || Len > DMA_MAX_TRANSFER_SIZE || pUARTHandle->Instance != USART1) {
+		return DRV_ERROR;
+	}
+
+	DMA_PeriClockControl(usart1_rx_dma.Instance, DRV_ENABLE);
+	if (DMA_IsRunning(&usart1_rx_dma)) {
+		return DRV_BUSY;
+	}
+
+	pUARTHandle->Instance->CR3 |= (1U << USART_CR3_DMAR);
+
+	return DMA_Start(&usart1_rx_dma, (uint32_t)&pUARTHandle->Instance->DR, (uint32_t)pRxBuffer, Len);
+}
+
 __attribute__((weak)) void UART_ApplicationEventCallback(UART_Handle_t *pUARTHandle, uint8_t AppEv)
 {
     // This is an empty placeholder.

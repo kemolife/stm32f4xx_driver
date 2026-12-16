@@ -239,6 +239,24 @@ void UART_IRQPriorityConfig(uint8_t IRQNumber, uint32_t IRQPriority);
 void UART_IRQHandling(UART_Handle_t *pUARTHandle);
 
 /**
+ * @brief  Starts a transmission with DMA and returns at once (USART1 only for now)
+ * @param  Len: number of bytes, 1..65535
+ * @return DRV_OK (started), DRV_BUSY (the previous transfer still runs, not touched),
+ *         DRV_ERROR (bad argument or an instance without a DMA mapping)
+ * @Note   the buffer must stay valid until the transfer is complete. Completion is
+ *         the TC flag of DMA stream 7. The last byte is on the wire when USART TC is set.
+ */
+DRV_Status_t UART_SendDataDMA(UART_Handle_t *pUARTHandle, uint8_t *pTxBuffer, uint32_t Len);
+
+/**
+ * @brief  Starts a reception with DMA and returns at once (USART1 only for now)
+ * @param  Len: number of bytes, 1..65535
+ * @return DRV_OK, DRV_BUSY or DRV_ERROR, as UART_SendDataDMA
+ * @Note   completion is the TC flag of DMA stream 2
+ */
+DRV_Status_t UART_ReceiveDataDMA(UART_Handle_t *pUARTHandle, uint8_t *pRxBuffer, uint32_t Len);
+
+/**
  * @brief  Application-level notification of UART events. Declared weak in the
  *         driver; override it in the application to receive event and error codes.
  * @param  pUARTHandle: Handle the event belongs to

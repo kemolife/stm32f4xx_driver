@@ -24,6 +24,7 @@ pins, real interrupts. Nothing is mocked.
 | `test_spi.c`      | SPI2 master: config, NVIC, polling / IT / OVR loopback      |
 | `test_i2c.c`      | I2C1 master <-> I2C3 slave: timing regs, ACK, IT + blocking |
 | `test_uart.c`     | USART1: config, BRR, flags, polling / IT loopback           |
+| `test_dma_uart.c` | USART1 + DMA2 (streams 7 and 2): config, non-blocking, re-arm, loopback |
 | `test_tim.c`      | time base, timer clock, PWM channels, PWM level on PA6      |
 
 ### Wiring
